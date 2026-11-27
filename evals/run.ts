@@ -138,7 +138,7 @@ async function attempt(ctx: Ctx, task: Task, arm: Arm, n: number, costCap: numbe
   if (!script && !ctx.keys) die("真跑要 --keys <Key 目录>（或环境变量 PECK_EVAL_KEYS）");
   for (let k = 0; ; k++) {
     stopLeftover(dir);
-    rmSync(dir, { recursive: true, force: true });
+    rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
     mkdirSync(dir, { recursive: true });
     const startedAt = Date.now();
     const ui = structuredClone(arm.ui) as Record<string, unknown>;
@@ -171,13 +171,13 @@ async function attempt(ctx: Ctx, task: Task, arm: Arm, n: number, costCap: numbe
     };
     if (infra && k < 2) {
       const keepAs = `${dir}.infra-${k + 1}`;
-      rmSync(keepAs, { recursive: true, force: true });
+      rmSync(keepAs, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
       writeJson(join(dir, "infra.json"), result);
       renameSync(dir, keepAs);
       continue;
     }
     writeJson(join(dir, "result.json"), result);
-    if (!ctx.keep) rmSync(ws, { recursive: true, force: true });
+    if (!ctx.keep) rmSync(ws, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
     return result;
   }
 }
@@ -284,7 +284,7 @@ async function checkTasks(ids: string[]) {
       altResults.push({ file: f, passed: g.passed });
       if (!g.passed) problems.push(`换写法的解 ${f} 没过：${g.tests.filter((t) => !t.ok).map((t) => t.name).join("、")}`);
     }
-    rmSync(ws, { recursive: true, force: true });
+    rmSync(ws, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
     writeJson(join(outDir, `${task.id}.json`), { task: task.id, at: new Date().toISOString(), ok: problems.length === 0, problems, empty, reference, alts: altResults });
     if (problems.length) bad++;
     console.log(`${problems.length ? "✗" : "✓"} ${task.id}${problems.length ? "：" + problems.join("；") : ""}`);

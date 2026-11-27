@@ -113,7 +113,7 @@ function repoPath(name: string): string {
  * 再把预热好的缓存（`HOME/cache/<仓库>/<路径>`）用 APFS 克隆拷进来。返回起点的提交号。
  */
 export function materialize(task: Task, ws: string): string {
-  rmSync(ws, { recursive: true, force: true });
+  rmSync(ws, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
   mkdirSync(ws, { recursive: true });
   const { source } = task;
   if (source.dir) {
@@ -133,7 +133,7 @@ export function materialize(task: Task, ws: string): string {
     const r = spawnSync("bash", ["-c", `set -o pipefail; git -C "$1" archive --format=tar "$2" | tar -x -C "$3"`, "bash", from, source.commit!, ws]);
     if (r.status !== 0) throw new Error(`导出 ${source.repo}@${source.commit} 失败：${r.stderr}`);
   }
-  rmSync(join(ws, "evals"), { recursive: true, force: true });
+  rmSync(join(ws, "evals"), { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
   if (!source.history) {
     git(ws, ["init", "-q", "-b", "main"]);
     git(ws, ["add", "-A"]);

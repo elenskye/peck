@@ -1,0 +1,156 @@
+diff --git a/HANDOFF.md b/HANDOFF.md
+index fb450d8..44362af 100644
+--- a/HANDOFF.md
++++ b/HANDOFF.md
+@@ -11,6 +11,7 @@
+ ## 没做完的
+ 
+ 1. **真硬盘上柚子的线索还没跑过**（只读，要先问站主）。真实情况（11-25 只读元信息摸过）：电脑上要备份的在「下载」下几个文件夹，约 20 GB、4,500 个文件；移动硬盘（Mac OS 扩展，2 TB，用了约 810 GB）是全部，大部分只在硬盘上；第一次问 `diskutil` 和冷读硬盘各要约 4 秒，之后很快。柚子认的几种在真实情况里都有（一个文件夹在硬盘上换了名字放着、里面还有 100 多个挪了位置的；一个子文件夹改了名；硬盘里一大块重复；一个文件夹从没备过）。真名只在对话里，文档、测试、提交里用编的。
++2. **DevJanitor 命令输出修复待正式版验证**：用会在启动时打印内容的终端配置，分别验证 Agent 自己跑的只读命令和卡片上的「执行」。
+ 
+ ## 等你做的
+ 
+diff --git a/docs/requirements.md b/docs/requirements.md
+index c23ca0a..c12d639 100644
+--- a/docs/requirements.md
++++ b/docs/requirements.md
+@@ -513,7 +513,7 @@
+ - **环境页**（只看，卸载交给 Agent）：装了的开发环境都检测出来（Java、Conda、Python、Node、Rust、Homebrew、Gradle、Maven、Docker、Xcode 和模拟器、VS Code 的扩展、.NET SDK，也认 Go、Ruby、Flutter、Android SDK 这些常见的），每个写版本、在哪、多大、谁装的、默认用哪个、依赖；不读文件内容。受保护的、要管理员密码才能删的、读不了的都标出来。认得的其他工具（Ollama、Hugging Face、Claude Code、Codex 这类）另列；认不出来的大文件夹（100 MB 以上）列出来让 Agent 帮着认。
+ - **Agent 页**：和 Agent 聊，不进柚子的对话列表、搜索、⌘K、贴纸簿的数和年度总结。只有一个对话，退出再开还在；新对话删掉旧的（确认一次）。选模型（默认「柚子现在选的」）和思考。不带柚子的记忆、知识库，不查柚儿园的数据；一个回答最多查 12 轮。SKILL（做事的规矩）在设置页能改、能恢复默认；程序每次写好的开头和现在的情况能点开看。
+   - **能看**：扫描结果、清理页的清单、开发环境，也能自己往任何文件夹里一层层查名字、大小、时间。不读文件内容。用云端模型时这些名字和路径都会发出去（Seeker 文件夹、Pomelo 的数据目录也一样）。
+-  - **只读命令自己跑**：程序里定好的一份只读清单（du、ls、brew list 这类），只能是一条普通命令（不接管道、重定向、变量），Agent 直接跑、看输出，不出卡片，60 秒没跑完就停；清单外的出卡片。
++  - **只读命令自己跑**：程序里定好的一份只读清单（du、ls、brew list 这类），只能是一条普通命令（不接管道、重定向、变量），Agent 直接跑、看输出，不出卡片，60 秒没跑完就停；清单外的出卡片。两种命令都沿用终端环境，只收命令自己的输出。
+   - 不够判断时自己决定联网搜索；拿不准时问我（只给云端模型）。
+   - **只能提议**，三种卡片，我点了才执行：
+     - 移到废纸篓：列出位置、大小和为什么能删，每项一个勾；做完每项写结果。
+diff --git a/src-tauri/src/youzi/assistants/janitor/agent.rs b/src-tauri/src/youzi/assistants/janitor/agent.rs
+index 9f30c31..de39609 100644
+--- a/src-tauri/src/youzi/assistants/janitor/agent.rs
++++ b/src-tauri/src/youzi/assistants/janitor/agent.rs
+@@ -1132,17 +1132,7 @@ pub fn may_run(c: &Card, protected_ok: bool) -> Result<(), String> {
+ /// Runs a command in my login shell from home: output into `cmd`, the exit code.
+ fn shell(command: &str, home: &Path, cmd: &Cmd) -> (&'static str, Option<i32>, Option<String>) {
+     use std::io::Read;
+-    use std::os::unix::process::CommandExt;
+-    let child = std::process::Command::new("/bin/zsh")
+-        .args(["-lic", command])
+-        .current_dir(home)
+-        .env("TERM", "dumb")
+-        .stdin(std::process::Stdio::null())
+-        .stdout(std::process::Stdio::piped())
+-        .stderr(std::process::Stdio::piped())
+-        .process_group(0)
+-        .spawn();
+-    let mut child = match child {
++    let mut child = match super::quiet_login_shell(command, home).spawn() {
+         Ok(c) => c,
+         Err(e) => return ("failed", None, Some(format!("没跑起来：{e}"))),
+     };
+diff --git a/src-tauri/src/youzi/assistants/janitor/mod.rs b/src-tauri/src/youzi/assistants/janitor/mod.rs
+index edd1ccf..6737f93 100644
+--- a/src-tauri/src/youzi/assistants/janitor/mod.rs
++++ b/src-tauri/src/youzi/assistants/janitor/mod.rs
+@@ -33,7 +33,9 @@ use rusqlite::Connection;
+ use scan::{Config, Progress};
+ use serde::{Deserialize, Serialize};
+ use serde_json::Value;
++use std::os::unix::process::CommandExt;
+ use std::path::{Path, PathBuf};
++use std::process::{Command, Stdio};
+ use std::sync::atomic::{AtomicBool, Ordering};
+ use std::sync::{Arc, Mutex};
+ use system::Sys;
+@@ -44,6 +46,25 @@ pub const KEY: &str = "assistant.janitor";
+ pub const FRESH: i64 = 10 * 60;
+ const SANDBOX: &str = "janitor-sandbox";
+ 
++fn quiet_login_shell(command: &str, home: &Path) -> Command {
++    // Save both pipes before starting zsh quietly. The login shell waits for the
++    // command subshell so even an explicit exit runs logout with both streams muted.
++    let mut shell = Command::new("/bin/sh");
++    shell
++        .args(["-c", r#"exec /bin/zsh -lic '(
++    builtin eval -- "builtin set --
++$1"
++) 1>&3 2>&4 3>&- 4>&-
++builtin exit $?' /bin/zsh "$1" 3>&1 4>&2 >/dev/null 2>&1"#, "sh", command])
++        .current_dir(home)
++        .env("TERM", "dumb")
++        .stdin(Stdio::null())
++        .stdout(Stdio::piped())
++        .stderr(Stdio::piped())
++        .process_group(0);
++    shell
++}
++
+ #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+ #[serde(rename_all = "lowercase")]
+ pub enum Mode {
+diff --git a/src-tauri/src/youzi/assistants/janitor/readonly.rs b/src-tauri/src/youzi/assistants/janitor/readonly.rs
+index 7b33ac5..8fbf4b6 100644
+--- a/src-tauri/src/youzi/assistants/janitor/readonly.rs
++++ b/src-tauri/src/youzi/assistants/janitor/readonly.rs
+@@ -5,9 +5,8 @@
+ //! Real Mac: my login shell from home (60 s, then stopped; output capped); the fake Mac doesn't run it.
+ 
+ use std::io::Read;
+-use std::os::unix::process::CommandExt;
+ use std::path::Path;
+-use std::process::{Command, Stdio};
++use std::process::Command;
+ use std::sync::{Arc, Mutex};
+ use std::time::{Duration, Instant};
+ 
+@@ -127,17 +126,10 @@ pub fn check(cmd: &str) -> Result<Vec<String>, String> {
+ 
+ /// Runs a checked command in my login shell from `home`: its output (stdout and stderr, capped) and how it ended.
+ pub fn run(cmd: &str, home: &Path) -> String {
+-    let child = Command::new("/bin/zsh")
+-        .args(["-lic", cmd])
+-        .current_dir(home)
+-        .env("TERM", "dumb")
++    let child = super::quiet_login_shell(cmd, home)
+         .env("NO_COLOR", "1")
+         .env("HOMEBREW_NO_AUTO_UPDATE", "1")
+         .env("HOMEBREW_NO_ENV_HINTS", "1")
+-        .stdin(Stdio::null())
+-        .stdout(Stdio::piped())
+-        .stderr(Stdio::piped())
+-        .process_group(0)
+         .spawn();
+     let mut child = match child {
+         Ok(c) => c,
+diff --git a/src-tauri/src/youzi/assistants/janitor/tests.rs b/src-tauri/src/youzi/assistants/janitor/tests.rs
+index 1578e4b..7c9212d 100644
+--- a/src-tauri/src/youzi/assistants/janitor/tests.rs
++++ b/src-tauri/src/youzi/assistants/janitor/tests.rs
+@@ -2,6 +2,29 @@ use super::rules::{GB, MB};
+ use super::*;
+ use crate::db::tests::{temp_dir, TempDir};
+ 
++#[test]
++fn shell_captures_only_command_output() {
++    let home = temp_dir("janitor-shell");
++    for file in [".zshenv", ".zprofile", ".zlogin", ".zlogout"] {
++        std::fs::write(home.join(file), "print startup; print -u2 startup-error\n").unwrap();
++    }
++    std::fs::write(home.join(".zshrc"), r#"
++print startup
++print -u2 startup-error
++export POMELO_TEST_NODE=mock-node
++alias nvm=mock_nvm
++mock_nvm() {
++    print -- "$POMELO_TEST_NODE $1"
++    print -u2 -- "command error"
++}
++"#).unwrap();
++    let command = r#"nvm current; print -- "arg count: $#"; exit 7"#;
++    let out = quiet_login_shell(command, &home).env("ZDOTDIR", &*home).output().unwrap();
++    assert_eq!(out.stdout, b"mock-node current\narg count: 0\n");
++    assert_eq!(out.stderr, b"command error\n");
++    assert_eq!(out.status.code(), Some(7));
++}
++
+ fn sandbox(name: &str) -> (TempDir, Janitor) {
+     let dir = temp_dir(&format!("janitor-{name}"));
+     let j = Janitor::new(Mode::Sandbox, Path::new("/Users/nobody"), &dir);

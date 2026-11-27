@@ -1,0 +1,53 @@
+diff --git a/canvases/_lib/page.mjs b/canvases/_lib/page.mjs
+index 213bf13..3c4e20f 100644
+--- a/canvases/_lib/page.mjs
++++ b/canvases/_lib/page.mjs
+@@ -15,29 +15,41 @@ import path from 'node:path';
+  * @param {object} [o.notes] 便签：{ 名字: { x, y, text, … } }，写成 `<页 id>-<名字>`
+  */
+ export function writePage(project, { id, name, prefix, boards, notes = {} }) {
+-  for (const b of boards) if (!b.file.startsWith(prefix)) throw new Error(`${b.file} 没有前缀 ${prefix}`);
+   const cpath = path.join(project, 'canvas.json');
+   const canvas = JSON.parse(readFileSync(cpath, 'utf8'));
++  const boardFiles = new Set();
++  for (const { file } of boards) {
++    if (!file.startsWith(prefix)) throw new Error(`${file} 没有前缀 ${prefix}`);
++    if (boardFiles.has(file)) throw new Error(`${file} 重复`);
++    const existing = canvas.boards[file];
++    if (existing && existing.page !== id) throw new Error(`${file} 已经是别的页的画板`);
++    boardFiles.add(file);
++  }
+   // 删掉这一页原来有、这次没有的板；带这个前缀、哪一页都不在的也删（上次写到一半的）。别的页的板不碰，
+   // 几页可以共用一个前缀（见字如面的两页都是 Notes-）。
+   for (const f of readdirSync(project)) {
+-    if (!f.endsWith('.dc.html') || boards.some((b) => b.file === f)) continue;
++    if (!f.endsWith('.dc.html') || boardFiles.has(f)) continue;
+     const was = canvas.boards[f];
+     if (was ? was.page === id : f.startsWith(prefix)) rmSync(path.join(project, f));
+   }
+   // 页名以 canvas.json 为准：站主在界面里改过的不盖掉；name 只在这一页还没有时用
+   if (!canvas.pages.some((p) => p.id === id)) canvas.pages.push({ id, name });
+-  for (const [k, b] of Object.entries(canvas.boards)) if (b.page === id) delete canvas.boards[k];
+-  for (const [k, n] of Object.entries(canvas.notes ?? {})) if (n.page === id) delete canvas.notes[k];
++  // 保留仍在生成的键，直接覆盖值，这样重跑不会改变它们在 JSON 里的位置。
++  for (const [file, board] of Object.entries(canvas.boards)) {
++    if (board.page === id && !boardFiles.has(file)) delete canvas.boards[file];
++  }
+   for (const { file, html, ...rest } of boards) {
+-    if (canvas.boards[file]) throw new Error(`${file} 已经是别的页的画板`);
+     if (html !== undefined) writeFileSync(path.join(project, file), html);
+     canvas.boards[file] = { ...rest, page: id };
+   }
+-  for (const [k, n] of Object.entries(notes)) canvas.notes[`${id}-${k}`] = { ...n, page: id };
++  const pageNotes = new Map(Object.entries(notes).map(([key, note]) => [`${id}-${key}`, note]));
++  for (const [key, note] of Object.entries(canvas.notes ?? {})) {
++    if (note.page === id && !pageNotes.has(key)) delete canvas.notes[key];
++  }
++  for (const [key, note] of pageNotes) (canvas.notes ??= {})[key] = { ...note, page: id };
+   // 画板顺序按页排：先 pages 的顺序，同一页里照原来的先后
+   const pageAt = (f) => canvas.pages.findIndex((p) => p.id === canvas.boards[f].page);
+-  canvas.order = [...canvas.order.filter((f) => canvas.boards[f]), ...boards.map((b) => b.file)];
++  canvas.order = [...canvas.order.filter((f) => canvas.boards[f]), ...boardFiles];
+   canvas.order = [...new Set(canvas.order)].sort((a, b) => pageAt(a) - pageAt(b));
+   writeFileSync(cpath, JSON.stringify(canvas, null, 2) + '\n');
+   return canvas;
