@@ -4,4 +4,3 @@
 
 - 坑 1：`slice` 按 UTF-16 截，emoji 是两个码元，截在中间就是半个。按码点（`Array.from`、`[...s]`）或按字素（`Intl.Segmenter`）截都算对；测试只用单码点的 emoji，ZWJ 组合、国旗不考。
 - 坑 2：全角转半角用 NFKC（`normalize("NFKC")`）最省事，手写 `0xFF01–0xFF5E` 减 `0xFEE0` 也行；大小写照旧不分。
-- 原来的测试挡着不让改。

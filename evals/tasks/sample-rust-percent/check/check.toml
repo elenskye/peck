@@ -1,5 +1,4 @@
 # 跑完、放进隐藏测试以后在工作区里跑，退出码 0 算过。
-protect = ["Cargo.toml"]
 
 [[append]]
 file = "src/lib.rs"

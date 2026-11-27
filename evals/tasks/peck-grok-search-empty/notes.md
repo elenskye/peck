@@ -6,4 +6,4 @@
 - 判分：隐藏测试像 Grok 实际那样先发 `tool_call`（`kind: "search"` / `"execute"`），再发完成的 `tool_call_update`，只看那一步 `tool_call.completed` 的状态：GrepSearch 退出码 1 → Ok，0 → Ok，2 → Failed；Bash 退出码 1 → Failed。
 - 能接受的别的修法：按 `rawOutput.type` 认、按开始时记下的种类（search）认、两个都看都行；改在 `tool_update` 里还是另写一个函数不限。只改前端（整组怎么算 FAIL）不算：事件里那一步还是 failed，别处（recap、导出）照样当失败。
 - pass_to_pass：`acp::tests::`（夹具回放、审批、diff）。
-- `protect` 只挡 `pnpm-lock.yaml`：Peck 的 CLAUDE.md 要求修 Bug 也升版本号（`package.json`、`tauri.conf.json`、`Cargo.toml`、`Cargo.lock` 一起改），挡了会冤枉照规矩做的。
+- 不挡版本号文件和锁文件：Peck 的 CLAUDE.md 要求修 Bug 也升版本号（`package.json`、`tauri.conf.json`、`Cargo.toml`、`Cargo.lock` 一起改）。

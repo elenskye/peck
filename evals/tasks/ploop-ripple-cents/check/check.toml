@@ -1,5 +1,5 @@
 # 原来的测试原样放在 files/ 里，判分前盖回去（模型可以加测试，判分用原来的）。
-protect = ["src/catalog.ts", "package.json"]
+protect = ["src/catalog.ts"]
 
 [[test]]
 name = "金额都按分：小计、满减、运费、结账、显示、导出"

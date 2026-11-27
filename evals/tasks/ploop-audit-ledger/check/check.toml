@@ -1,4 +1,3 @@
-protect = ["Cargo.toml"]
 
 [[append]]
 file = "src/report.rs"

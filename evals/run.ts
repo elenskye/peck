@@ -15,6 +15,8 @@ pnpm eval list
   列出题：题号、分组、来源、联网、标签。
 pnpm eval check [<题> …]
   校验题：参考答案要过、空改动要不过、alt/ 里每份换写法的解要过。不给题号就查全部。
+pnpm eval regrade <组.json> [<题>/<臂>/<第几次> …]
+  判分改了以后用存着的 final.diff 重新判（不再跑模型、不花钱）；不给就判这一组全部做完的。
 pnpm eval report <组.json> [--out evals/reports/<版本>-<名字>] [--baseline <旧报告.json>]
   汇总成一页中文报告（pass@1 带区间、pass^3、按题配对的差、噪声底、花费、计数、没读过的失败）。`;
 
@@ -334,6 +336,38 @@ async function checkTasks(ids: string[]) {
   if (bad) process.exit(1);
 }
 
+// ───────────────────────── 重新判分 ─────────────────────────
+
+/** 照现在的题和判分，用一次尝试存着的 `final.diff` 重新判：新工作区（起点）打上它再判。模型那一段（outcome、计数）不动。 */
+async function regrade(args: string[]) {
+  const suitePath = args[0] ?? die(HELP);
+  const suite = loadSuite(suitePath);
+  const runs = join(HOME, "runs", suite.name);
+  const picked = args.slice(1);
+  const all = collect(runs).filter((r) => !r.infra && r.grade);
+  const targets = picked.length ? all.filter((r) => picked.includes(`${r.task}/${r.arm}/${r.n}`)) : all;
+  if (!targets.length) die("没有可以重新判的（infra 的、没判过的不算）");
+  for (const r of targets) {
+    const task = loadTask(r.task);
+    const dir = join(runs, r.task, r.arm, String(r.n));
+    const ws = join(HOME, "work", "_regrade", r.task);
+    const base = materialize(task, ws);
+    const diff = join(dir, "final.diff");
+    const applied = !existsSync(diff) || readFileSync(diff, "utf8").trim() === "" || sh("git", ["-C", ws, "apply", "--binary", diff], { ok: true }).status === 0;
+    if (!applied) {
+      console.log(`✗ ${r.task}/${r.arm}/${r.n}：final.diff 打不上（可能改了认结构时建的文件），没重判`);
+      continue;
+    }
+    const g = await grade(task, ws, base);
+    // 起点的提交号不一样，`changed` 照旧用原来那次的（diff 是同一份）。
+    const next: Result = { ...r, grade: { ...g, changed: r.grade!.changed }, passed: !!g.passed && !g.infra, score: g.score };
+    writeJson(join(dir, "grade.json"), next.grade);
+    writeJson(join(dir, "result.json"), next);
+    const mark = (x: Result) => (x.passed ? "过" : `没过 ${Math.round(x.score * 100)}%`);
+    console.log(`${r.passed === next.passed ? "=" : "≠"} ${r.task}/${r.arm}/${r.n}：${mark(r)} → ${mark(next)}`);
+  }
+}
+
 // ───────────────────────── 报告 ─────────────────────────
 
 type Review = Record<string, { verdict: "model" | "task" | "grader" | "infra"; note: string }>;
@@ -475,5 +509,6 @@ const [cmd, ...rest] = process.argv.slice(2);
 if (cmd === "list") list();
 else if (cmd === "run") await runSuite(rest);
 else if (cmd === "check") await checkTasks(rest);
+else if (cmd === "regrade") await regrade(rest);
 else if (cmd === "report") report(rest);
 else { console.log(HELP); if (cmd && cmd !== "--help" && cmd !== "-h") process.exit(2); }
