@@ -14,8 +14,8 @@ exit $ec
 mode = "auto"
 group = "regression"
 tags = ["peck", "后端", "高危规则", "shell 解析"]
-max_rounds = 30
-timeout_min = 20
+max_rounds = 60
+timeout_min = 40
 
 [source]
 repo = "peck"

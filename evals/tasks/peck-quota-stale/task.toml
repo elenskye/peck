@@ -4,8 +4,8 @@ Codex 没开着的时候，额度快照还是 4 个多小时前那份，5 小时
 mode = "auto"
 group = "regression"
 tags = ["peck", "前端", "过期快照", "时间边界"]
-max_rounds = 30
-timeout_min = 20
+max_rounds = 60
+timeout_min = 40
 
 [source]
 repo = "peck"

@@ -45,6 +45,14 @@
       "baseUrl": "https://generativelanguage.googleapis.com/v1beta"
     },
     {
+      "id": "openrouter",
+      "label": "OpenRouter",
+      "wire": "chat",
+      "dialect": "openrouter",
+      "auth": "key",
+      "baseUrl": "https://openrouter.ai/api/v1"
+    },
+    {
       "id": "vertex-anthropic",
       "label": "Vertex AI · Claude",
       "wire": "messages",
@@ -338,6 +346,36 @@
       }
     },
     {
+      "id": "aliyun/qwen4-max",
+      "provider": "aliyun",
+      "apiModel": "qwen4-max",
+      "label": "Qwen4 Max",
+      "contextWindow": 1000000,
+      "maxOutput": 131072,
+      "thinking": "switch",
+      "efforts": [
+        "low",
+        "high",
+        "xhigh"
+      ],
+      "tools": true,
+      "vision": true,
+      "price": {
+        "input": 1.413,
+        "output": 4.24,
+        "cacheRead": 0.07065,
+        "cacheWrite": 1.76625
+      },
+      "regionPrices": {
+        "singapore": {
+          "input": 1.5,
+          "output": 4.5,
+          "cacheRead": 0.075,
+          "cacheWrite": 1.875
+        }
+      }
+    },
+    {
       "id": "aliyun/qwen3.8-max",
       "provider": "aliyun",
       "apiModel": "qwen3.8-max",
@@ -524,6 +562,27 @@
         "input": 0.3,
         "output": 2.5,
         "cacheRead": 0.03
+      }
+    },
+    {
+      "id": "openrouter/qwen/qwen4-max",
+      "provider": "openrouter",
+      "apiModel": "qwen/qwen4-max",
+      "label": "Qwen4 Max",
+      "contextWindow": 1000000,
+      "maxOutput": 131072,
+      "thinking": "switch",
+      "efforts": [
+        "low",
+        "high",
+        "xhigh"
+      ],
+      "tools": true,
+      "vision": true,
+      "price": {
+        "input": 1.5,
+        "output": 4.5,
+        "cacheRead": 0.075
       }
     },
     {

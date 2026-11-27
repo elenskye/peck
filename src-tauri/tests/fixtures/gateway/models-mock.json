@@ -483,6 +483,49 @@
     "location": null
   },
   {
+    "id": "api:aliyun/qwen4-max",
+    "group": "peck",
+    "label": "Qwen4 Max",
+    "provider": "aliyun",
+    "providerLabel": "Aliyun",
+    "available": true,
+    "unavailableReason": null,
+    "thinking": "switch",
+    "efforts": [
+      "low",
+      "high",
+      "xhigh"
+    ],
+    "contextWindow": 1000000,
+    "price": {
+      "input": 10.0,
+      "output": 30.0,
+      "cacheRead": 0.5,
+      "cacheWrite": 12.5
+    },
+    "currency": "CNY",
+    "caps": {
+      "streaming": true,
+      "reasoningReplay": true,
+      "tools": "peck",
+      "approvals": "live",
+      "askUser": true,
+      "steer": true,
+      "interrupt": true,
+      "resume": true,
+      "mcpInject": false,
+      "usage": "per_turn",
+      "cost": "priced",
+      "quota": false,
+      "switchModel": true,
+      "needsTty": false
+    },
+    "version": null,
+    "account": null,
+    "testedVersion": null,
+    "location": null
+  },
+  {
     "id": "api:aliyun/qwen3.8-max",
     "group": "peck",
     "label": "Qwen3.8 Max",
@@ -762,6 +805,48 @@
       "input": 0.3,
       "output": 2.5,
       "cacheRead": 0.03,
+      "cacheWrite": null
+    },
+    "caps": {
+      "streaming": true,
+      "reasoningReplay": true,
+      "tools": "peck",
+      "approvals": "live",
+      "askUser": true,
+      "steer": true,
+      "interrupt": true,
+      "resume": true,
+      "mcpInject": false,
+      "usage": "per_turn",
+      "cost": "priced",
+      "quota": false,
+      "switchModel": true,
+      "needsTty": false
+    },
+    "version": null,
+    "account": null,
+    "testedVersion": null,
+    "location": null
+  },
+  {
+    "id": "api:openrouter/qwen/qwen4-max",
+    "group": "peck",
+    "label": "Qwen4 Max",
+    "provider": "openrouter",
+    "providerLabel": "OpenRouter",
+    "available": true,
+    "unavailableReason": null,
+    "thinking": "switch",
+    "efforts": [
+      "low",
+      "high",
+      "xhigh"
+    ],
+    "contextWindow": 1000000,
+    "price": {
+      "input": 1.5,
+      "output": 4.5,
+      "cacheRead": 0.075,
       "cacheWrite": null
     },
     "caps": {

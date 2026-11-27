@@ -1,0 +1,27 @@
+{
+  "name": "v1.3.0-baseline",
+  "tasks": [
+    "all"
+  ],
+  "arms": [
+    "ploop-flash",
+    "ploop-flash-aa"
+  ],
+  "attempts": 3,
+  "concurrency": 2,
+  "budgetUsd": 8.5,
+  "budgets": [
+    {
+      "arms": [
+        "ploop-flash",
+        "ploop-flash-aa",
+        "ploop-flash-nosub"
+      ],
+      "usd": 8.5
+    }
+  ],
+  "noise": [
+    "ploop-flash",
+    "ploop-flash-aa"
+  ]
+}

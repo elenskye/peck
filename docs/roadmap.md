@@ -21,8 +21,8 @@ Peck 是只为站主、只在站主这台 Mac 上跑的个人 **Harness**：包�
 | 0 交接摘要 | Claude Code | 压缩的交接摘要固定五栏（目标、已定的决策、踩过的坑、文件现在的状态、下一步）；站主说过的话（含 ASK 的回答）压几次都原样带着 | compact、Peck Loop 的测试过 | 完成 |
 | 1 框架 | Claude Code | 题目格式；`peck eval` 隐藏子命令跑一次尝试（走 `start_peck_run`，像点开项目一样先装好 Git Plan；审批卡片一律拒、ASK 回固定的话，各记次数）；`pnpm eval` 跑一组（隔离、判分、trace、结果 JSON / JSONL、能接着跑、花费硬上限、infra 自动重跑）；`ScriptedModel` 跑 2 道样题 | 一条命令跑完 2 题 × 2 次，结果和 trace 齐全；中途杀掉再跑自动接着做；参考答案判过、空改动判不过；不花钱 | 完成 |
 | 2 题库 | Claude Code；Codex 每题写一份换写法的解 | 从 Peck、Pomelo、visual-atelier 的历史挖约七成，专门出约两成考 PLOOP（排队、auditor、牵连改、先查再改、联网）；15–20 题 + holdout 3–5 题，标 `regression` / `capability` / `holdout` | 每题过三条校验：参考答案过、空改动不过、换一种写法也过 | 完成 |
-| 3 校准 | Claude Code | 请站主批总预算、定对照臂；最便宜的主角色真跑 1–2 题量单次花费；每题默认配置跑 1 次；同一配置跑两遍测噪声底；读失败的过程，修掉或换掉坏题 | 有噪声底的数；0% 的题都查过 | 未开始 |
-| 4 基线 | Claude Code | 默认配置 + 2 个对照臂，每题每臂 ≥3 次、交替跑 | 一页 v1.3.0 基线报告（`evals/reports/`） | 未开始 |
+| 3 校准 | Claude Code | 请站主批总预算、定对照臂；最便宜的主角色真跑 1–2 题量单次花费；Gateway 加 OpenRouter 一家、模型目录加 Qwen4 Max（OpenRouter、百炼各一条，站主要的参照臂）；每题默认配置跑 1 次；同一配置跑两遍测噪声底；读失败的过程，修掉或换掉坏题 | 有噪声底的数；0% 的题都查过；OpenRouter、百炼的 Qwen4 Max 真跑通 | 进行中 |
+| 4 基线 | Claude Code | 基准臂（DeepSeek Flash 主角色 + 站主现在的子代理）+ 2 个对照臂（主角色换 Qwen4 Max、Flash 关子代理），每题每臂 ≥3 次、交替跑；holdout 用基准臂跑 3 次 | 一页 v1.3.0 基线报告（`evals/reports/`） | 未开始 |
 | 5 固化 | Claude Code | `testing.md` 写「改 PLOOP 前后跑评测」；`CLAUDE.md` 文档表加 `evals/`；账本、HANDOFF；版本号四处、更新正式版 | 文档齐全，正式版是 1.3.0 | 未开始 |
 
 ## 之后要做的
@@ -60,11 +60,12 @@ Peck 是只为站主、只在站主这台 Mac 上跑的个人 **Harness**：包�
 - 一律用这家最便宜、又测得到要测功能的模型，做无关紧要的小任务；测试项目放仓库外的 `personal-cli-studio/projects/`。
 - 用之前和之后都记账；失败不静默重试；用完先停下问站主。
 - 站主另给的额度（比如某一周按钱算）以站主当时说的为准，记在下面。
-- **v1.3.0 另给的**（2026-11-27）：Codex（订阅）出题时每题 1 个小任务写「换一种写法的正确解」，约 20 个，我审过再用（用量上限截断的两题站主让重跑）；PLOOP 真跑评测的总预算 Phase 3 开跑前再批。
+- **v1.3.0 另给的**（2026-11-27）：Codex（订阅）出题时每题 1 个小任务写「换一种写法的正确解」，约 20 个，我审过再用（用量上限截断的两题站主让重跑）；PLOOP 真跑评测：Phase 3 先试跑量单次花费，最多 $8（站主批的：DeepSeek Flash 和 Opus 5.5 xhigh 各跑 2 题）；量完站主批的（2026-11-27）：Flash 的几个臂（基准、噪声、关子代理、holdout）合计最多 $10；Qwen4 Max 臂最多 $20，先在 OpenRouter 上用 $10、再换百炼。不跑 Opus（站主信任它，不用再比）。
 
 **账本**（只留当前版本）：
 
 | 版本 | 对象 | 模型 | 用了 | 做了什么 |
 | --- | --- | --- | ---: | --- |
 | v1.3.0 | Codex（订阅） | gpt-6.2-sol（xhigh） | 21 个小任务（第 17 个前后碰到订阅用量上限，恢复后补了 2 个） | Phase 2 每题写一份换写法的解，16 道用上了 |
-| v1.3.0 | PLOOP 评测 | | 还没用 | Phase 3 起真跑前先请站主批总预算，批了记在这里 |
+| v1.3.0 | OpenRouter、Aliyun | Qwen4 Max | 2 + 2 次请求（约 $0.002，算进 Qwen 的 $20） | `live_two_requests` 验新接的两条路：调工具、思考、用量、花费都对 |
+| v1.3.0 | PLOOP 试跑 | DeepSeek Flash、Opus 5.5 xhigh | $1.84（上限 $8） | 两个臂各跑 `ploop-queue-text`、`peck-quota-stale` 一次：4 次都过；每次 Flash $0.004–0.027、Opus $0.37–1.44 |

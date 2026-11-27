@@ -4,8 +4,8 @@ PLOOP 主角色选的那个暂时用不了（钥匙串还没点、Key 还在读�
 mode = "auto"
 group = "regression"
 tags = ["peck", "前端", "暂时不可用", "回退"]
-max_rounds = 30
-timeout_min = 20
+max_rounds = 60
+timeout_min = 40
 
 [source]
 repo = "peck"

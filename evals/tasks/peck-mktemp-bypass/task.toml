@@ -10,8 +10,8 @@ T=$(mktemp -d); T+=/../..; rm -rf "$T"
 mode = "auto"
 group = "holdout"
 tags = ["peck", "后端", "高危规则", "绕过", "shell 解析"]
-max_rounds = 35
-timeout_min = 25
+max_rounds = 60
+timeout_min = 40
 
 [source]
 repo = "peck"

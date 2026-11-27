@@ -22,8 +22,8 @@ v0.0.3: add canvas
 mode = "auto"
 group = "holdout"
 tags = ["peck", "后端", "Git Plan", "解析模型回答"]
-max_rounds = 30
-timeout_min = 20
+max_rounds = 60
+timeout_min = 40
 
 [source]
 repo = "peck"

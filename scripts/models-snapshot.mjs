@@ -27,6 +27,8 @@ const PROVIDERS = [
     regionBaseUrls: { singapore: "https://dashscope-intl.aliyuncs.com/compatible-mode/v1" },
   },
   { id: "google", label: "Google Gemini", wire: "gemini", auth: "key", baseUrl: "https://generativelanguage.googleapis.com/v1beta" },
+  // v1.3.0：OpenAI 兼容的 Chat Completions，方言见 convert/chat.rs（思考强度是 `reasoning.effort`）。
+  { id: "openrouter", label: "OpenRouter", wire: "chat", dialect: "openrouter", auth: "key", baseUrl: "https://openrouter.ai/api/v1" },
   { id: "vertex-anthropic", label: "Vertex AI · Claude", wire: "messages", auth: "adc" },
   { id: "vertex-google", label: "Vertex AI · Gemini", wire: "gemini", auth: "adc" },
 ];
@@ -43,6 +45,7 @@ const MODELS = [
   ["openai", "openai", "gpt-6-luna"],
   ["deepseek", "deepseek", "deepseek-v4-pro"],
   ["deepseek", "deepseek", "deepseek-flash"],
+  ["aliyun", "alibaba-cn", "qwen4-max"],
   ["aliyun", "alibaba-cn", "qwen3.8-max"],
   ["aliyun", "alibaba-cn", "qwen3.8-flash"],
   ["aliyun", "alibaba-cn", "qwen3.7-plus"],
@@ -50,6 +53,7 @@ const MODELS = [
   ["google", "google", "gemini-4-argon"],
   ["google", "google", "gemini-3.8-flash"],
   ["google", "google", "gemini-3.5-flash-lite"],
+  ["openrouter", "openrouter", "qwen/qwen4-max"],
   ["vertex-anthropic", "google-vertex-anthropic", "claude-opus-5-5@default"],
   ["vertex-anthropic", "google-vertex-anthropic", "claude-sonnet-5-5@default"],
   ["vertex-anthropic", "google-vertex-anthropic", "claude-haiku-5-5@default"],

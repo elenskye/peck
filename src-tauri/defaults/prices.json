@@ -34,6 +34,11 @@
     {
       "id": "aliyun",
       "label": "Aliyun"
+    },
+    {
+      "id": "openrouter",
+      "label": "OpenRouter",
+      "modelsDev": "openrouter"
     }
   ],
   "rows": [
@@ -572,6 +577,16 @@
       "currency": "CNY"
     },
     {
+      "model": "qwen4-max",
+      "label": "Qwen4 Max",
+      "vendor": "aliyun",
+      "input": 10,
+      "output": 30,
+      "cacheRead": 0.5,
+      "cacheWrite": 12.5,
+      "currency": "CNY"
+    },
+    {
       "model": "qwen3.8-max",
       "label": "Qwen3.8 Max",
       "vendor": "aliyun",
@@ -609,6 +624,15 @@
         }
       ],
       "currency": "CNY"
+    },
+    {
+      "model": "qwen/qwen4-max",
+      "label": "Qwen4 Max（OpenRouter）",
+      "vendor": "openrouter",
+      "currency": "USD",
+      "input": 1.5,
+      "output": 4.5,
+      "cacheRead": 0.075
     }
   ]
 }

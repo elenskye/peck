@@ -25,7 +25,7 @@ pub struct Config {
 }
 
 pub fn providers() -> Vec<Provider> {
-    [("anthropic", "Anthropic"), ("deepseek", "DeepSeek"), ("openai", "OpenAI"), ("google", "Google Gemini"), ("aliyun", "Aliyun")]
+    [("anthropic", "Anthropic"), ("deepseek", "DeepSeek"), ("openai", "OpenAI"), ("google", "Google Gemini"), ("aliyun", "Aliyun"), ("openrouter", "OpenRouter")]
         .into_iter()
         .map(|(id, name)| Provider { id: id.into(), name: name.into() })
         .collect()
@@ -42,6 +42,6 @@ mod tests {
         assert!(matches!(config.aliyun_region, AliyunRegion::Singapore));
         let empty: Config = serde_json::from_value(serde_json::json!({})).unwrap();
         assert!(matches!(empty.aliyun_region, AliyunRegion::Beijing));
-        assert_eq!(providers().len(), 5);
+        assert_eq!(providers().len(), 6);
     }
 }

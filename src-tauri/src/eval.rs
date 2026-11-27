@@ -308,7 +308,7 @@ fn script(path: &Path) -> Result<Vec<ScriptTurn>, String> {
     Ok(file.turns.into_iter().map(|t| ScriptTurn { reasoning: t.reasoning, text: t.text, tool_calls: t.tools, usage: t.usage }).collect())
 }
 
-/// 真跑：只用内存里的 Key（不读写钥匙串、不弹框），从 Key 目录按文件名读主角色、子代理要的那几家，Tavily 有就带上。
+/// 真跑：只用内存里的 Key（不读写钥匙串、不弹框），从 Key 目录按文件名读主角色（必须有）、子代理要的那几家（有就带上），Tavily 有就带上。
 fn real_keys(state: &crate::state::AppState, a: &Attempt, main: &str) -> Result<(), String> {
     let dir = a.keys.as_ref().ok_or("真跑要给 Key 目录（keys）。")?;
     *state.api.mode.lock().map_err(|e| e.to_string())? = crate::mode::ApiMode::Real;
@@ -324,8 +324,12 @@ fn real_keys(state: &crate::state::AppState, a: &Attempt, main: &str) -> Result<
         if keys.cached(&spec.provider).is_some() {
             continue;
         }
-        let key = std::fs::read_to_string(dir.join(file)).map_err(|_| format!("Key 目录里没有 {file}。"))?;
-        keys.set(&spec.provider, Some(key.trim().to_string()))?;
+        match std::fs::read_to_string(dir.join(file)) {
+            Ok(key) => keys.set(&spec.provider, Some(key.trim().to_string()))?,
+            // 主角色的 Key 一定要有；子代理的没有就和正式版一样，那一类这次派不了（`agents::prepare` 开头写一行）。
+            Err(_) if m == main => return Err(format!("Key 目录里没有 {file}（主角色要用）。")),
+            Err(_) => {}
+        }
     }
     if let Ok(key) = std::fs::read_to_string(dir.join("tavily")) {
         keys.set("tavily", Some(key.trim().to_string()))?;

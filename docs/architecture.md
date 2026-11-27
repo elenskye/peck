@@ -95,7 +95,7 @@
 - **假 Gateway**（`mock.rs`）：照剧本出工具调用的假模型、回放夹具的假引擎（`?mock` 读同一份夹具）。
 - **找 CLI**（`config.rs` 的 `search_path`）：「CLI 目录」→ 站主登录 shell 的 PATH → `~/.local/bin`、Homebrew 等；「CLI 目录」空着时打开 App 在后台从站主 shell 的 PATH 里找引擎最多的目录存下。QUOTA 查 Muse、Grok 的额度也按这份 PATH 找。
 
-### API 七家（`providers.rs` + `convert/{anthropic,responses,chat,gemini}.rs`）
+### API 八家（`providers.rs` + `convert/{anthropic,responses,chat,gemini}.rs`）
 
 Key 从钥匙串取。Gateway 自己不重发，只在错误上标能不能重发（`GatewayError::retryable`：断线、超时、限流、供应商 5xx 能，402 余额不足和请求被拒不能），谁调谁定；错误是一句中文加供应商的说明，不带 Key。思考块只在供应商、线协议、模型都一样时回放。Anthropic 开着思考时带 `thinking.block_binding: {prefix_mismatch_behavior: drop_block}`（beta 头 `BINDING_BETA`；Vertex 上没确认，不带）：对话前缀变了（换版本后工具说明不同、加载 MCP 工具、去掉旧图、压缩）的旧思考块由 API 丢掉，不再整个 400。
 
@@ -105,6 +105,7 @@ Key 从钥匙串取。Gateway 自己不重发，只在错误上标能不能重�
 | OpenAI | Responses | Key | `store:false`；加密思考和 function_call 原样回传 |
 | DeepSeek | Chat Completions | Key | `reasoning_content` 回传 |
 | 阿里云百炼（界面写 Aliyun） | Responses（Qwen 方言） | Key + 地域 | 思考开关是顶层 `enable_thinking`、强度 `reasoning.effort`；不发 `include`；思考流在 `reasoning_text.delta`；新加坡按地域价 |
+| OpenRouter | Chat Completions（OpenRouter 方言） | Key | 思考是 `reasoning: {effort}`（关是 `{enabled: false}`），思考的字和回传都在 `reasoning`；缓存命中在 `prompt_tokens_details.cached_tokens`；价格表里按 `qwen/qwen4-max` 这种全名另记一行 |
 | Gemini | `streamGenerateContent` | Key | thought signature 回放 |
 | Vertex 上的 Claude / Gemini | Messages / 原生 | gcloud ADC | 令牌用 `gcloud auth application-default print-access-token` 取 |
 
@@ -137,7 +138,7 @@ Key 从钥匙串取。Gateway 自己不重发，只在错误上标能不能重�
 
 - **循环**（`loop.rs`，`PeckBackend`，引擎 id `peck`）：问模型 → 跑工具 → 结果放回，直到不再要工具。对话存 `harness_conversations`。
 - **上限**：设置 → GENERAL 能调，5–1000 轮（子代理一样），任务的能关掉不限（`roundsUnlimited`，`round.started` 的上限写 0；靠花费上限和原地打转收尾）：每个任务默认 40（主角色、定时任务都按它）、ONE SHOT 默认 12；子代理每类各自的（设置 → AGENTS，默认 24）。存在 `app_settings` 的 `ui` 那一行（`maxRounds`、`oneshotRounds`、`subagents`），`harness/run.rs` 发任务时读；任务的上限每轮开头再读一次（`rounds_probe`），设置里改了跑着的下一轮就跟着变，子代理、ONE SHOT 按开始时的。
-- **重发**：问模型出了能重发的错（见「API 七家」），等 2、5、15、30、60 秒原样再发，最多 5 次；不算轮数，过程里一行「X 秒后重发（n/5）」，断在半句的那一段收好尾、重发的另起一段；等的时候按停马上停。子代理一样。
+- **重发**：问模型出了能重发的错（见「API 八家」），等 2、5、15、30、60 秒原样再发，最多 5 次；不算轮数，过程里一行「X 秒后重发（n/5）」，断在半句的那一段收好尾、重发的另起一段；等的时候按停马上停。子代理一样。
 - **第几轮**：每问一次模型前发一条 `round.started`（`round`、`max`；子代理的带 `subagentId`），任务头上「第 N/上限 轮」、子代理那一步右边「N/上限 轮」照它画。
 - **一批工具**：一次回答里要的全是只读的（`list_directory`、`read_file`、`search_text`、`find_files`、`load_skill`、`search_tasks`、`web_search`、`web_fetch`、`read_pdf`、`ocr_pdf`、`read_notebook`；`spawn_agent` 也算，它马上回）就同时跑（`tools::PARALLEL_SAFE`），谁先完先报，结果按调用的顺序放回对话；混进改文件、跑命令、MCP 的就按顺序一个一个来。
 - **原地打转**：同一个工具、同样的参数、同样的结果（`ask_user`、`spawn_agent`、`update_plan` 不算），第 3 次在结果后面提醒它换办法（界面一行琥珀提示），第 5 次要它收尾、别再调工具；下一次回答还要工具就不跑，停下写明原因（`limit`）。

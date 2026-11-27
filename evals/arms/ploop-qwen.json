@@ -1,0 +1,40 @@
+{
+  "ui": {
+    "ploop": {
+      "main": "api:openrouter/qwen/qwen4-max"
+    },
+    "efforts": {
+      "api:deepseek/deepseek-flash": "high",
+      "api:anthropic/claude-sonnet-5-5": "high",
+      "api:openrouter/qwen/qwen4-max": "high",
+      "api:aliyun/qwen4-max": "high"
+    },
+    "subagents": {
+      "worker": {
+        "model": "api:deepseek/deepseek-flash",
+        "parallel": 8,
+        "rounds": 72
+      },
+      "member": {
+        "model": "api:anthropic/claude-sonnet-5-5",
+        "rounds": 36
+      },
+      "explorer": {
+        "model": "api:deepseek/deepseek-flash"
+      },
+      "searcher": {
+        "model": "api:aliyun/qwen3.8-max"
+      }
+    },
+    "maxRounds": 400
+  },
+  "stages": [
+    {
+      "untilUsd": 10,
+      "main": "api:openrouter/qwen/qwen4-max"
+    },
+    {
+      "main": "api:aliyun/qwen4-max"
+    }
+  ]
+}

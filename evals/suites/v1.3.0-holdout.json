@@ -1,0 +1,12 @@
+{
+  "name": "v1.3.0-holdout",
+  "tasks": [
+    "group:holdout"
+  ],
+  "arms": [
+    "ploop-flash"
+  ],
+  "attempts": 3,
+  "concurrency": 2,
+  "budgetUsd": 1.5
+}

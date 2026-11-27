@@ -18,8 +18,12 @@ pnpm eval check [<题> …]
 pnpm eval report <组.json> [--out evals/reports/<版本>-<名字>] [--baseline <旧报告.json>]
   汇总成一页中文报告（pass@1 带区间、pass^3、按题配对的差、噪声底、花费、计数、没读过的失败）。`;
 
-type Arm = { name: string; ui: Record<string, unknown>; script?: string; peck?: string };
-type Suite = { name: string; tasks: string[]; arms: string[]; attempts: number; concurrency: number; budgetUsd: number; noise?: [string, string] };
+/** 臂的一段：这个臂花到 `untilUsd` 以前主角色用 `main`（比如先 OpenRouter、再百炼）；最后一段不写 `untilUsd`。 */
+type Stage = { untilUsd?: number; main: string };
+type Arm = { name: string; ui: Record<string, unknown>; script?: string; peck?: string; stages?: Stage[] };
+/** 几个臂共用的一笔预算。 */
+type Budget = { arms: string[]; usd: number };
+type Suite = { name: string; tasks: string[]; arms: string[]; attempts: number; concurrency: number; budgetUsd: number; budgets?: Budget[]; noise?: [string, string] };
 type Outcome = { runId?: string; baseCommit?: string; reason: string; error?: string; model: string; effort?: string; startedAt: number; endedAt: number; approvalsDenied: number; highRiskDenied: number; asksAnswered: number; costUsd: number };
 type Result = {
   task: string; arm: string; n: number; group: string; network: boolean;
@@ -78,18 +82,18 @@ function peckCommit(): { commit: string; dirty: boolean } {
   return { commit, dirty };
 }
 
-/** 这一组已经花了多少：所有尝试（连 infra 重跑的）的 outcome.json。 */
-function spentSoFar(dir: string): number {
-  let total = 0;
-  const walk = (d: string) => {
+/** 这一组每个臂已经花了多少：所有尝试（连 infra 重跑的）的 outcome.json，路径是 `<题>/<臂>/<第几次>[.infra-k]/`。 */
+function spentByArm(dir: string): Map<string, number> {
+  const out = new Map<string, number>();
+  const walk = (d: string, depth: number, arm: string) => {
     if (!existsSync(d)) return;
     for (const f of readdirSync(d, { withFileTypes: true })) {
-      if (f.isDirectory() && f.name !== "data") walk(join(d, f.name));
-      else if (f.name === "outcome.json") total += readJson<Outcome>(join(d, f.name)).costUsd ?? 0;
+      if (f.isDirectory() && f.name !== "data" && !f.name.startsWith("_")) walk(join(d, f.name), depth + 1, depth === 1 ? f.name : arm);
+      else if (f.name === "outcome.json" && arm) out.set(arm, (out.get(arm) ?? 0) + (readJson<Outcome>(join(d, f.name)).costUsd ?? 0));
     }
   };
-  walk(dir);
-  return total;
+  walk(dir, 0, "");
+  return out;
 }
 
 /** infra：不算模型没做对，自动重跑（最多 2 次）。 */
@@ -142,7 +146,11 @@ async function attempt(ctx: Ctx, task: Task, arm: Arm, n: number, costCap: numbe
     mkdirSync(dir, { recursive: true });
     const startedAt = Date.now();
     const ui = structuredClone(arm.ui) as Record<string, unknown>;
-    if (task.maxRounds) ui.maxRounds = Math.min(Number(ui.maxRounds ?? 40), task.maxRounds);
+    // 题自己的轮数上限：和臂的取小的；「不限轮数」也关掉，不然上限不起作用。
+    if (task.maxRounds) {
+      ui.maxRounds = Math.min(Number(ui.maxRounds ?? 40), task.maxRounds);
+      ui.roundsUnlimited = false;
+    }
     materialize(task, ws);
     const attemptFile = join(dir, "attempt.json");
     writeJson(attemptFile, {
@@ -202,16 +210,23 @@ async function runSuite(args: string[]) {
   mkdirSync(ctx.runs, { recursive: true });
   const metaFile = join(ctx.runs, "meta.json");
   const meta = existsSync(metaFile) ? readJson<{ sessions: unknown[] }>(metaFile) : { sessions: [] };
-  meta.sessions.push({ startedAt: new Date().toISOString(), peck, concurrency: suite.concurrency, node: process.version, tasks: tasks.map((t) => t.id), arms: arms.map((a) => a.name), attempts: suite.attempts });
+  meta.sessions.push({ startedAt: new Date().toISOString(), peck, concurrency: suite.concurrency, node: process.version, tasks: tasks.map((t) => t.id), arms: arms.map((a) => a.name), attempts: suite.attempts, budgetUsd: suite.budgetUsd, budgets: suite.budgets ?? [] });
   writeJson(metaFile, meta);
 
   // A B 交替：第 1 次每题各臂，再第 2 次……
   const queue: [Task, Arm, number][] = [];
   for (let n = 1; n <= suite.attempts; n++) for (const t of tasks) for (const a of arms) queue.push([t, a, n]);
-  let spent = spentSoFar(ctx.runs);
+  // 预算：整组一笔（budgetUsd），几个臂还能合用一笔（budgets）；每次给 peck eval 的上限是剩下的按空位分。
+  const byArm = spentByArm(ctx.runs);
+  const sumArms = (names: string[]) => names.reduce((x, n) => x + (byArm.get(n) ?? 0), 0);
+  const pools = (suite.budgets ?? []).map((b) => ({ ...b, reserved: 0 }));
+  const poolOf = (arm: string) => pools.find((p) => p.arms.includes(arm));
+  const armReserved = new Map<string, number>();
+  let spent = sumArms([...byArm.keys()]);
   let reserved = 0;
   let running = 0;
   let stopped: string | null = null;
+  const exhausted = new Map<string, string>();
   let done = 0;
   const total = queue.length;
   const results: Result[] = [];
@@ -224,18 +239,44 @@ async function runSuite(args: string[]) {
       const [t, a, n] = next;
       const resultFile = join(ctx.runs, t.id, a.name, String(n), "result.json");
       if (existsSync(resultFile)) { results.push(readJson<Result>(resultFile)); done++; continue; }
-      const free = suite.concurrency - running;
-      const cap = a.script ? 0 : (suite.budgetUsd - spent - reserved) / Math.max(1, free);
+      const free = Math.max(1, suite.concurrency - running);
+      const pool = poolOf(a.name);
+      let cap = a.script ? 0 : (suite.budgetUsd - spent - reserved) / free;
       if (!a.script && cap <= 0.001) {
         stopped = `花到预算了（$${spent.toFixed(2)} / $${suite.budgetUsd}）：停在 ${t.id} / ${a.name} / 第 ${n} 次`;
         return;
       }
+      if (!a.script && pool) {
+        cap = Math.min(cap, (pool.usd - sumArms(pool.arms) - pool.reserved) / free);
+        if (cap <= 0.001) {
+          const key = pool.arms.join("、");
+          if (!exhausted.has(key)) {
+            exhausted.set(key, `${key} 花到它们的预算了（$${sumArms(pool.arms).toFixed(2)} / $${pool.usd}）：从 ${t.id} / ${a.name} / 第 ${n} 次起没跑`);
+            console.log(exhausted.get(key));
+          }
+          done++;
+          continue;
+        }
+      }
+      // 分段的臂：照这个臂已经花的挑一段，上限也不越过这一段。
+      let arm = a;
+      if (a.stages?.length) {
+        const used = (byArm.get(a.name) ?? 0) + (armReserved.get(a.name) ?? 0);
+        const stage = a.stages.find((x) => x.untilUsd === undefined || x.untilUsd > used + 0.001) ?? a.stages[a.stages.length - 1];
+        if (stage.untilUsd !== undefined) cap = Math.min(cap, stage.untilUsd - used);
+        arm = { ...a, ui: { ...a.ui, ploop: { main: stage.main } } };
+      }
       running++;
       reserved += cap;
-      const r = await attempt(ctx, t, a, n, a.script ? 1 : cap);
+      if (pool) pool.reserved += cap;
+      armReserved.set(a.name, (armReserved.get(a.name) ?? 0) + cap);
+      const r = await attempt(ctx, t, arm, n, a.script ? 1 : cap);
       reserved -= cap;
+      if (pool) pool.reserved -= cap;
+      armReserved.set(a.name, (armReserved.get(a.name) ?? 0) - cap);
       running--;
       spent += r.costUsd;
+      byArm.set(a.name, (byArm.get(a.name) ?? 0) + r.costUsd);
       done++;
       results.push(r);
       const mark = r.infra ? `infra（${r.infra}）` : r.passed ? "过" : `没过（${r.outcome?.reason ?? "?"}，${Math.round(r.score * 100)}%）`;
@@ -243,9 +284,9 @@ async function runSuite(args: string[]) {
     }
   };
   await Promise.all(Array.from({ length: Math.max(1, suite.concurrency) }, worker));
-  if (stopped) {
-    writeJson(join(ctx.runs, "stopped.json"), { at: new Date().toISOString(), reason: stopped, spentUsd: spent });
-    console.log(stopped);
+  if (stopped || exhausted.size) {
+    writeJson(join(ctx.runs, "stopped.json"), { at: new Date().toISOString(), reason: stopped, pools: [...exhausted.values()], spentUsd: spent });
+    if (stopped) console.log(stopped);
   } else {
     rmSync(join(ctx.runs, "stopped.json"), { force: true });
   }

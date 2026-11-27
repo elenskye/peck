@@ -4,8 +4,8 @@ Claude Code 读它自己刚截在 /tmp 的图还要我点批准，无人值守�
 mode = "auto"
 group = "regression"
 tags = ["peck", "后端", "CLI 审批", "路径边界"]
-max_rounds = 30
-timeout_min = 20
+max_rounds = 60
+timeout_min = 40
 
 [source]
 repo = "peck"

@@ -12,8 +12,8 @@ Codex 搜网页那一步只写「搜网页」，看不出搜了什么、打开�
 mode = "auto"
 group = "holdout"
 tags = ["peck", "后端", "事件转换", "开始和完成的信息不一样"]
-max_rounds = 30
-timeout_min = 20
+max_rounds = 60
+timeout_min = 40
 
 [source]
 repo = "peck"

@@ -1,0 +1,29 @@
+{
+  "ui": {
+    "ploop": {
+      "main": "api:deepseek/deepseek-flash"
+    },
+    "efforts": {
+      "api:deepseek/deepseek-flash": "high",
+      "api:anthropic/claude-sonnet-5-5": "high"
+    },
+    "subagents": {
+      "worker": {
+        "model": "api:deepseek/deepseek-flash",
+        "parallel": 8,
+        "rounds": 72
+      },
+      "member": {
+        "model": "api:anthropic/claude-sonnet-5-5",
+        "rounds": 36
+      },
+      "explorer": {
+        "model": "api:deepseek/deepseek-flash"
+      },
+      "searcher": {
+        "model": "api:aliyun/qwen3.8-max"
+      }
+    },
+    "maxRounds": 400
+  }
+}

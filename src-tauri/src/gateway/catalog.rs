@@ -417,7 +417,7 @@ mod tests {
             assert_eq!(m.id, format!("{}/{}", p.id, m.api_model));
             assert!(m.price.is_some(), "{} 没价格", m.id);
         }
-        for id in ["anthropic", "openai", "deepseek", "aliyun", "google", "vertex-anthropic", "vertex-google"] {
+        for id in ["anthropic", "openai", "deepseek", "aliyun", "google", "openrouter", "vertex-anthropic", "vertex-google"] {
             assert!(c.provider(id).is_some(), "少了供应商 {id}");
         }
         let engines: Vec<&str> = c.engines.iter().map(|e| e.id.as_str()).collect();

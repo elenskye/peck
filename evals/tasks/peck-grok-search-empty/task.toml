@@ -10,8 +10,8 @@ Grok 搜索没搜到（确认没有残留）整组被标成 FAIL，没搜到不�
 mode = "auto"
 group = "regression"
 tags = ["peck", "后端", "事件转换", "退出码"]
-max_rounds = 30
-timeout_min = 20
+max_rounds = 60
+timeout_min = 40
 
 [source]
 repo = "peck"

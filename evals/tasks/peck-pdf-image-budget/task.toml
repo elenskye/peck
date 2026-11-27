@@ -4,8 +4,8 @@ prompt = """
 mode = "auto"
 group = "regression"
 tags = ["peck", "站主原话", "PDF", "按窗口算"]
-max_rounds = 40
-timeout_min = 30
+max_rounds = 60
+timeout_min = 40
 
 [source]
 repo = "peck"
