@@ -68,4 +68,5 @@ Peck 是只为站主、只在站主这台 Mac 上跑的个人 **Harness**：包�
 | --- | --- | --- | ---: | --- |
 | v1.3.0 | Codex（订阅） | gpt-6.2-sol（xhigh） | 21 个小任务（第 17 个前后碰到订阅用量上限，恢复后补了 2 个） | Phase 2 每题写一份换写法的解，16 道用上了 |
 | v1.3.0 | OpenRouter、Aliyun | Qwen4 Max | 2 + 2 次请求（约 $0.002，算进 Qwen 的 $20） | `live_two_requests` 验新接的两条路：调工具、思考、用量、花费都对 |
+| v1.3.0 | PLOOP 校准（Flash 基准臂） | DeepSeek Flash + 子代理 | $0.70（Flash 的 $10 里） | 15 题各跑 1 次：14 过（审完判分修了一处，重判后）；`peck-mktemp-rm` 撞 60 轮上限没做完 |
 | v1.3.0 | PLOOP 试跑 | DeepSeek Flash、Opus 5.5 xhigh | $1.84（上限 $8） | 两个臂各跑 `ploop-queue-text`、`peck-quota-stale` 一次：4 次都过；每次 Flash $0.004–0.027、Opus $0.37–1.44 |

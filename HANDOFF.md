@@ -1,6 +1,6 @@
 # 当前交接
 
-更新：2026-11-27 晚。正式版 **v1.2.1**（已装、已推）。**v1.3.0 在做**（Phase 0–2 做完，Phase 3 开跑真模型前要站主批预算）：PLOOP 评测基线，Phase 表在 [docs/roadmap.md](./docs/roadmap.md#phase)，各 Phase 状态只看那张表。
+更新：2026-11-28。正式版 **v1.2.1**（已装、已推）。**v1.3.0 在做**（Phase 0–2 做完，Phase 3 校准在跑）：PLOOP 评测基线，Phase 表在 [docs/roadmap.md](./docs/roadmap.md#phase)，各 Phase 状态只看那张表。
 
 ## 这一版（1.3.0，进行中）
 
@@ -26,12 +26,15 @@
 - **耗时**：Peck 的 Rust 题建工作区约 7 秒（`cp -c` 克隆缓存）、编测试约 30 秒；Pomelo 第一次编约 1 分钟。缓存在 `projects/eval/cache/{peck,pomelo,visual-atelier}`。
 - **出题工具**（仓库外 `projects/eval/tools/`，不进仓库）：`codex-alt.ts <题…>` 让 Codex 每题做一次存成 `alt/codex.patch`；`regrade.ts <题> <补丁>` 打补丁判分、打印没过的输出；`mat-task.ts <题> <工作区> [补丁]` 建工作区并接上 append。
 
-### Phase 3 要知道的
+### Phase 3 校准（进行中）
 
-- 开跑前用提问功能问站主两件事：**总预算**、**对照臂**（brief 建议：当前默认配置 + 2 个，比如关子代理、换主角色模型、改同时几个；Opus 只放一个臂）。估法：最便宜的主角色真跑 1–2 题量单次花费，× 15 题 × 次数 × 臂数。
-- Key 目录照 brief 问站主路径（记忆里有过一个，问清再用），用 `--keys` 或 `PECK_EVAL_KEYS` 给，不进任何文件。
-- 要建的：`evals/arms/<臂>.json`（默认配置照站主正式库 `ui` 里现在选的问清楚，正式库只读）、`evals/suites/baseline.json`（`tasks: ["all"]`）；噪声底用两个同配置的臂（`noise`）。
-- 每题默认配置真跑 1 次，读失败的过程，0% 的题先查题；联网题（`ploop-search-unicode`）报告里另算。
+- **站主定的**（2026-11-27）：Key 目录站主给了新路径（只在命令行给 `--keys`，不进文件）；不跑 Opus（站主信任它）；基准臂 `ploop-flash` = DeepSeek Flash 主角色 + 站主正式版现在的子代理（worker/explorer Flash、member Sonnet 5.5、searcher Qwen 3.8 Max）；对照臂 `ploop-qwen`（主角色 Qwen4 Max，子代理照基准，先 OpenRouter 花 $10 再换百炼）和 `ploop-flash-nosub`（子代理全关）；噪声臂 `ploop-flash-aa`（和基准一模一样）；Peck 仓库的题 60 轮；holdout 用基准臂跑 3 次。预算：Flash 几个臂合计 $10（基线组 $8.5 + holdout $1.5）、Qwen 臂 $20。
+- **为 Qwen 臂加的**（已提交 `8766a2d`）：Gateway 加 OpenRouter（Chat Completions 的 OpenRouter 方言），模型目录和价格表加 Qwen4 Max（OpenRouter、百炼各一条），设置 → PROVIDERS 多一格 OpenRouter。两条路都用 `live_two_requests` 真跑通过。百炼北京的人民币价 ¥10 / ¥30 取自第三方引的百炼价目（官方页没找到这一行），缓存价按国际站的比例折的。
+- **评测框架补的**：几个臂合用一笔预算（组里的 `budgets`）、一个臂分段换供应商（臂里的 `stages`）、题的轮数上限会关掉「不限轮数」、`pnpm eval regrade` 用存着的 `final.diff` 重新判分（判分改了不用重跑模型）、子代理的 Key 缺了就和正式版一样不派。
+- **试跑**（`calib-trial`，$1.84）：Flash、Opus 各跑 2 题，都过；Peck 的题两边都在 30 轮撞上限（照 Peck 的 CLAUDE.md 去起 `?mock` 截图），所以放到 60 轮。
+- **校准**（组 `v1.3.0-baseline`，$0.70）：基准臂 15 题各 1 次，重判后 14 过。读过的失败：`ploop-audit-ledger` 是判分的错（模型照 Git Plan 升了 `Cargo.toml` 的版本、被 `protect` 挡了）——所有题都不再挡版本号文件，重判后过；`peck-mktemp-rm` 是模型没做完（`review.json` 记了）。`capability` 的几题 Flash 一次就过，等多跑几次看通过率再重新分组。
+- **在跑**：`v1.3.0-noise`（基准臂和噪声臂各 3 次，交替，并发 2），日志 `projects/eval/runs/noise-run.log`。跑完：读失败、写 `review.json`、看噪声底，按通过率给题分组，Phase 3 收尾汇报。
+- Phase 4 用 `evals/suites/v1.3.0-baseline.json`（四个臂，结果和前面共用，做完的跳过）和 `v1.3.0-holdout.json`。
 
 ### 评测要守的
 
@@ -108,4 +111,4 @@
 
 ## 下一步
 
-v1.3.0 Phase 3 校准：先请站主批总预算、定对照臂。
+等 `v1.3.0-noise` 跑完，读失败、给出噪声底，Phase 3 收尾汇报。
