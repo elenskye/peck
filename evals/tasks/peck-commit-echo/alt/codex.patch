@@ -1,0 +1,164 @@
+diff --git a/HANDOFF.md b/HANDOFF.md
+index 1848186..06e1d62 100644
+--- a/HANDOFF.md
++++ b/HANDOFF.md
+@@ -1,6 +1,8 @@
+ # 当前交接
+ 
+-更新：2026-11-26。**v1.2.0 做完、已提交、已装进 /Applications**（Claude Code 装的；每装一次新包，第一次打开会连弹几个钥匙串框）。没有在做的版本。规则在 [CLAUDE.md](./CLAUDE.md)，设计在 [docs/design.md](./docs/design.md)，实现在 [docs/architecture.md](./docs/architecture.md)，定位和之后要做的在 [docs/roadmap.md](./docs/roadmap.md)。
++2026-11-27 更新。**v1.2.2 源码**修复 Git Plan 收尾时把模型复述的仓库路径或规则提示当成提交说明的问题。4 项收尾测试和 `pnpm check` 通过。本轮未安装 App。
++
++上次安装记录为 **v1.2.0**（Claude Code 装进 /Applications，每装一次新包，第一次打开会连弹几个钥匙串框）。规则在 [CLAUDE.md](./CLAUDE.md)，设计在 [docs/design.md](./docs/design.md)，实现在 [docs/architecture.md](./docs/architecture.md)，定位和之后要做的在 [docs/roadmap.md](./docs/roadmap.md)。
+ 
+ ## 这一版（1.2.0）
+ 
+diff --git a/docs/roadmap.md b/docs/roadmap.md
+index bb1422b..0c6fb9d 100644
+--- a/docs/roadmap.md
++++ b/docs/roadmap.md
+@@ -2,7 +2,7 @@
+ 
+ ## 现在
+ 
+-**v1.2.1**（2026-11-26）：CLI 和它生出来的进程任务结束时一起停；AUTO 下只做 `git add` / `git commit` 的命令能写 `.git`、不弹卡片；`web_fetch` 的 WebKit 连接都走 Peck 自己的代理（查过解析出来的 IP 再连），WebRTC 关掉；Git Plan 给这一轮改到的每个 git 仓库各提交一笔，仓库自己写了 Git 规则的照它的，其他文件夹的说明文件开场带给模型；文档和代码精简。
++**v1.2.2**（2026-11-27）：Git Plan 给这一轮改到的每个 Git 仓库各提交一笔。模型复述了仓库路径或 Git 规则提示时，取该编号下真正的提交说明。仓库有自己的 Git 规则时照它的规则，其他文件夹的说明文件开场带给模型。CLI 和它生出来的进程任务结束时一起停；AUTO 下只做 `git add` / `git commit` 的命令能写 `.git`、不弹卡片；`web_fetch` 的 WebKit 连接都走 Peck 自己的代理（查过解析出来的 IP 再连），WebRTC 关掉。
+ 
+ ## 定位
+ 
+diff --git a/package.json b/package.json
+index 62f2f5a..80d69ea 100644
+--- a/package.json
++++ b/package.json
+@@ -1,7 +1,7 @@
+ {
+   "name": "peck",
+   "private": true,
+-  "version": "1.2.1",
++  "version": "1.2.2",
+   "description": "Peck — 只在自己 Mac 上跑的个人 Harness（macOS，Tauri 2）",
+   "type": "module",
+   "scripts": {
+diff --git a/src-tauri/Cargo.lock b/src-tauri/Cargo.lock
+index ba5226c..45865f6 100644
+--- a/src-tauri/Cargo.lock
++++ b/src-tauri/Cargo.lock
+@@ -2848,7 +2848,7 @@ dependencies = [
+ 
+ [[package]]
+ name = "peck"
+-version = "1.2.1"
++version = "1.2.2"
+ dependencies = [
+  "dom_query",
+  "dom_smoothie",
+diff --git a/src-tauri/Cargo.toml b/src-tauri/Cargo.toml
+index 359823c..9eca854 100644
+--- a/src-tauri/Cargo.toml
++++ b/src-tauri/Cargo.toml
+@@ -1,6 +1,6 @@
+ [package]
+ name = "peck"
+-version = "1.2.1"
++version = "1.2.2"
+ description = "Peck — 只在自己 Mac 上用的本地 Coding Agent"
+ authors = ["Peck Team"]
+ edition = "2021"
+diff --git a/src-tauri/src/harness/hooks.rs b/src-tauri/src/harness/hooks.rs
+index 987aaa4..7f6584c 100644
+--- a/src-tauri/src/harness/hooks.rs
++++ b/src-tauri/src/harness/hooks.rs
+@@ -19,6 +19,8 @@ use std::time::Duration;
+ 
+ /// CLI 续上会话问那一句，最多等多久。
+ const ASK_TIMEOUT: Duration = Duration::from_secs(180);
++const GIT_PLAN_LABEL: &str = "照 Git Plan";
++const REPO_RULES_LABEL: &str = "照这个仓库自己的 Git 规则";
+ 
+ /// 项目里装着的插件带的收尾 Hook。
+ #[derive(Debug, Clone, PartialEq, Eq)]
+@@ -48,7 +50,7 @@ pub struct Answer {
+ }
+ 
+ impl Answer {
+-    /// 这个仓库那一段：`[编号]` 那一行以下到下一个编号；只问了一个仓库、又没写编号的，整段都是。
++    /// 取这段编号对应的说明，略过开头复述的路径和规则提示；只问了一个仓库时可以省略编号。
+     fn part(&self, root: &Path) -> Option<String> {
+         let n = self.roots.iter().position(|r| r == root)? + 1;
+         let mut current = None;
+@@ -61,7 +63,7 @@ impl Answer {
+                 marked = true;
+                 current = Some(k);
+                 let rest = rest.trim();
+-                if k == n && !rest.is_empty() && !rest.contains(&*root.to_string_lossy()) {
++                if k == n && !rest.is_empty() {
+                     out.push(rest);
+                 }
+             } else if current == Some(n) && !t.starts_with("```") {
+@@ -71,8 +73,16 @@ impl Answer {
+         if !marked && self.roots.len() == 1 {
+             out = self.text.lines().filter(|l| !l.trim().starts_with("```")).collect();
+         }
+-        let text = out.join("\n").trim().to_string();
+-        (!text.is_empty()).then_some(text)
++        let root = root.to_string_lossy();
++        let start = out.iter().position(|line| {
++            let line = line.trim();
++            let label = line
++                .strip_prefix(root.as_ref())
++                .and_then(|rest| rest.trim_start().strip_prefix(['：', ':']))
++                .map_or(line, str::trim);
++            line != root.as_ref() && !matches!(label, "" | GIT_PLAN_LABEL | REPO_RULES_LABEL)
++        })?;
++        Some(out[start..].join("\n").trim().to_string())
+     }
+ }
+ 
+@@ -102,7 +112,7 @@ pub fn question(ask: &str) -> String {
+ pub fn ask_for(ask: &str, repos: &[Repo]) -> String {
+     let mut out = String::from("这一轮做完了，Peck 要替你提交这一轮改过的文件：改到的每个 git 仓库一笔，不 push。每个仓库回一段：单独一行写 [编号]，下面写这个仓库的提交说明。不要别的话，不要调用工具。\n");
+     for (i, r) in repos.iter().enumerate() {
+-        let how = if r.rules.is_some() { "照这个仓库自己的 Git 规则" } else { "照 Git Plan" };
++        let how = if r.rules.is_some() { REPO_RULES_LABEL } else { GIT_PLAN_LABEL };
+         out.push_str(&format!("\n[{}] {}：{how}", i + 1, r.root.display()));
+     }
+     if repos.iter().any(|r| r.rules.is_none()) {
+@@ -421,19 +431,22 @@ mod tests {
+         assert!(q.contains(&format!("[1] {}：照 Git Plan", main.display())) && q.contains(&format!("[2] {}：照这个仓库自己的 Git 规则", atelier.display())));
+         assert!(q.contains("Git Plan：只写一行") && q.contains("`vx.x.x: dev description`"));
+         // 各提交一笔：主仓库照 Git Plan 校验，Atelier 照原样（可以有正文）。
+-        let reply = answer(&[&main, &atelier], &format!("[1] {}\nv1.0.1: add app\n\n[2]\n```\nv0.0.3: add canvas\n\nbody line\n```", main.display()));
++        let reply = answer(&[&main, &atelier], &format!("[1] {0}\n{0}：照 Git Plan\nv1.0.1: add app\n\n[2] 照这个仓库自己的 Git 规则\n```\nv0.0.3: add canvas\n\nbody line\n```", main.display()));
+         let events: Vec<(bool, String)> = repos.iter().map(|r| said(commit(&hook, r, Some(&reply)))).collect();
+         assert!(events[0].0 && events[0].1.starts_with("Git Plan 提交了") && events[0].1.contains("v1.0.1: add app"), "{events:?}");
+         assert!(events[1].0 && events[1].1.contains(&format!("在 {} 提交了", atelier.file_name().unwrap().to_string_lossy())) && events[1].1.contains("v0.0.3: add canvas（1 个文件"), "{events:?}");
+         assert_eq!(g::log(&main, "%s")[0], "v1.0.1: add app");
+-        assert_eq!(g::log(&atelier, "%B")[0], "v0.0.3: add canvas");
++        assert_eq!(g::log(&atelier, "%s")[0], "v0.0.3: add canvas");
++        assert_eq!(g::log(&atelier, "%b")[0], "body line");
+         assert_eq!(g::files_in_head(&atelier), vec!["canvas.txt"]);
+         assert_eq!(g::log(&idle, "%s").len(), 1, "没改到的仓库不碰");
+         assert_eq!(git::changed(&idle).unwrap(), vec!["dirty.txt"]);
+-        // 少答了一个：那个仓库不提交，写明原因。
++        // 同行的标题照收；只回了编号和提示的仓库没有提交说明。
+         std::fs::write(atelier.join("canvas.txt"), "canvas 2\n").unwrap();
+         let repos = pending(&[(atelier.clone(), vec!["canvas.txt".to_string()])], PermissionLevel::Auto, true, false);
+-        let missing = said(commit(&hook, &repos[0], Some(&answer(&[&main, &atelier], "[1]\nv1.0.2: x"))));
++        let reply = answer(&[&main, &atelier], &format!("[1] v1.0.2: x\n[2] {}：照这个仓库自己的 Git 规则", atelier.display()));
++        assert_eq!(reply.part(&main).as_deref(), Some("v1.0.2: x"));
++        let missing = said(commit(&hook, &repos[0], Some(&reply)));
+         assert!(!missing.0 && missing.1.contains("模型没给出提交说明"), "{missing:?}");
+         for d in [main, atelier, idle] {
+             let _ = std::fs::remove_dir_all(d);
+diff --git a/src-tauri/tauri.conf.json b/src-tauri/tauri.conf.json
+index 7c67aa5..dbbf4e6 100644
+--- a/src-tauri/tauri.conf.json
++++ b/src-tauri/tauri.conf.json
+@@ -1,7 +1,7 @@
+ {
+   "$schema": "https://schema.tauri.app/config/2",
+   "productName": "Peck",
+-  "version": "1.2.1",
++  "version": "1.2.2",
+   "identifier": "com.personalclistudio.peck",
+   "build": {
+     "beforeDevCommand": "pnpm dev",

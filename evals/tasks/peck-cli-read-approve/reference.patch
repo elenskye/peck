@@ -1,0 +1,32 @@
+diff --git a/src-tauri/src/gateway/runner.rs b/src-tauri/src/gateway/runner.rs
+index d56c1e6..26a39aa 100644
+--- a/src-tauri/src/gateway/runner.rs
++++ b/src-tauri/src/gateway/runner.rs
+@@ -610,6 +610,8 @@ pub(crate) fn rule_allows(level: PermissionLevel, body: &EventBody, root: &std::
+         // 改文件：EDIT、AUTO 本来就不问改项目里的；临时目录 Peck Loop 的沙箱也放开。别处、.git 里的照旧给站主。
+         // 一行一个文件（Codex 一次改几个文件时）：每个都在项目里才批。
+         ToolKind::Edit => detail.lines().filter(|l| !l.trim().is_empty()).all(|l| edit_in_bounds(std::path::Path::new(l.trim()), root)),
++        // 读文件（v1.2.0）：项目里、临时目录里的替它批（Claude Code 读自己刚截在 /tmp 的图，以前要站主点、无人值守就卡住）；别处照旧给站主。
++        ToolKind::Read => detail.lines().filter(|l| !l.trim().is_empty()).all(|l| read_in_bounds(std::path::Path::new(l.trim()), root)),
+         _ => false,
+     };
+     ok.then(|| request_id.clone())
+@@ -682,13 +684,15 @@ pub(crate) fn flag_high_risk(body: &EventBody, root: &std::path::Path) -> Option
+ 
+ /// 改的文件在项目里（不在 .git 里）或者临时目录里。只认绝对路径，带 `..` 的不认。
+ fn edit_in_bounds(path: &std::path::Path, root: &std::path::Path) -> bool {
++    !path.components().any(|c| c.as_os_str() == ".git") && read_in_bounds(path, root)
++}
++
++/// 项目里或临时目录里（绝对路径、不带 ..）。
++fn read_in_bounds(path: &std::path::Path, root: &std::path::Path) -> bool {
+     use std::path::Component;
+     if !path.is_absolute() || path.components().any(|c| matches!(c, Component::ParentDir)) {
+         return false;
+     }
+-    if path.components().any(|c| c.as_os_str() == ".git") {
+-        return false;
+-    }
+     let temp = std::env::temp_dir();
+     let roots = [root.to_path_buf(), temp.clone(), std::path::PathBuf::from("/tmp"), std::path::PathBuf::from("/private/tmp")];
+     roots.iter().any(|r| path.starts_with(r)) || path.starts_with(temp.canonicalize().unwrap_or(temp))

@@ -1,6 +1,6 @@
 # 当前交接
 
-更新：2026-11-27。正式版 **v1.2.1**（已装、已推）。**v1.3.0 在做**（Phase 0、1 做完）：PLOOP 评测基线，Phase 表在 [docs/roadmap.md](./docs/roadmap.md#phase)，各 Phase 状态只看那张表。
+更新：2026-11-27 晚。正式版 **v1.2.1**（已装、已推）。**v1.3.0 在做**（Phase 0、1 做完，Phase 2 做到一半、站主要关机先停）：PLOOP 评测基线，Phase 表在 [docs/roadmap.md](./docs/roadmap.md#phase)，各 Phase 状态只看那张表。
 
 ## 这一版（1.3.0，进行中）
 
@@ -16,6 +16,23 @@
 - 验过的：`smoke` 组（2 题 × 2 臂 × 2 次，假模型照参考答案改 / 什么都不改）11 秒跑完，参考答案 4/4 过、空改动 0/4；12 次的组跑到第 4 次时杀掉，重跑跳过做完的 3 次、被杀的那次重做；卡片（`git push` 高危被拒）、ASK 自动回答、到时间打断都单独跑过；`git archive` 和带历史的两种工作区里都看不到起点以后的提交、没有远端和 reflog；`pnpm eval check` 两题都合格；`node --test evals/test/*.test.ts` 5 个、`eval::` 2 个过。
 - **没验的**：真 API 的臂（Key 目录、`PECK_API_MODE=real`、子代理）、并发大于 2、infra 重跑、花到预算停下、噪声底和 `--baseline`（逻辑有单元测试，没有真数据）、预热缓存的拷贝（`projects/eval/cache/` 还是空的）。
 - 假模型剧本每一步都要带 `usage`：Peck Loop 碰到没报用量的回答会停下（本来就这样）。
+
+### Phase 2 题库（做到一半，接着做这里）
+
+**现在的样子**：`evals/tasks/` 下 21 题（`pnpm eval list` 看）：2 道样题（tag `sample`，`all` 不选）+ 15 道基线题 + 4 道 holdout（`peck-mktemp-bypass`、`peck-commit-echo`、`peck-codex-search-title`、`va-dw-help`）。挖历史 14 道（Peck 11、Pomelo 1、visual-atelier 2），专门考 PLOOP 5 道（`ploop-*`：排队、auditor、牵连改、先查再改、联网）。题目和隐藏测试是我和三个子代理写的，参考答案取真实提交。最后一次全量 `pnpm eval check`：17/21 合格，没过的 4 道都是「换写法的解」没过（下面第 1–3 条）。
+
+**还没做完的（照顺序）**：
+1. `peck-mktemp-rm`：题面改成贴出 Grok 那条真命令（隐藏测试里 `grok` 那一串：`set -o pipefail` / `T=$(mktemp -d)` / `echo "TMP=$T"` / `PECK_DATA_DIR="$T/data" … cargo test` / `rm -rf "$T"`），现在题面没写中间那几行，Codex 的写法因此把它判成高危（算题面不清楚）。删 `alt/codex.patch`，留我写的 `alt/statements.patch`（按句认 mktemp 变量，和参考答案的正则不同），还没跑过 check。
+2. `peck-mktemp-bypass`：题面补一句「前面带 `export`、外面加引号的也算老实的」（隐藏测试要求 `export T="$(mktemp -d -t peck)"` 不问，题面没说）。删 `alt/codex.patch`（就挂在这一条上），留 `alt/statements.patch`，还没跑过 check。
+3. `peck-cli-read-approve`：Codex 给 `rule_allows` 加了 `engine` 参数、只批 Claude Code 的读，隐藏测试按起点的四个参数调、编译不过。测试不改（签名改了 Rust 测试没法接），在 notes.md 记这个限制；照 Codex 先 `canonicalize()` 再比的思路、不加参数、对所有引擎生效，自己写一份 `alt/canonical.patch`，删 `alt/codex.patch`。
+4. `peck-ploop-main`：隐藏测试已去掉「选的不在目录里 → 换第一个能用的」（题面没说，Codex 当成没有主角色，也对），Codex 的 patch 应该能过了，没重跑。
+5. 全量 `pnpm eval check` 要 21/21；再看一遍各题 notes.md 和题面。
+6. 文档：roadmap Phase 2 改「完成」；账本记 Codex 用了 19 个小任务（第 17 个左右碰到订阅用量上限，`pomelo-janitor-noise`、`va-page-order` 没做出来，这两题的换写法是我写的）；HANDOFF 换成 Phase 3 要知道的；提交。
+7. 清掉 `projects/eval/work/` 下的 `_alt`、`_regrade`、`_author`、`scratch`、`_check`（工作区，都能重建）。
+
+**定了的规矩（写进了 evals/README.md）**：pass_to_pass 在接 `append` 之前跑；原来的测试文件不挡，原样的一份放 `check/files/` 判分前盖回去；版本号文件和锁文件不挡（各仓库的规矩要升版本）；判分时不起浏览器（visual-atelier 的两题只跑 `scheme.test.js`）。
+
+**工具**（仓库外 `projects/eval/tools/`，开发题目用，不进仓库）：`codex-alt.ts <题…>` 让 Codex 每题做一次存成 `alt/codex.patch`（`codex exec --approve-for-me --ephemeral`，三个并发）；`regrade.ts <题> <补丁>` 打补丁判分、打印没过的输出；`mat-task.ts <题> <工作区> [补丁]` 建工作区并接上 append；`regrade-codex-failures.txt` 是那 4 份 Codex 补丁没过的输出。缓存在 `projects/eval/cache/{peck,pomelo,visual-atelier}`（APFS 克隆）。
 
 ### Phase 2 要知道的
 
@@ -98,4 +115,4 @@
 
 ## 下一步
 
-v1.3.0 Phase 2 题库（站主说开工再做）。
+接着做 v1.3.0 Phase 2（上面「还没做完的」1–7），做完停下汇报。

@@ -1,0 +1,13 @@
+prompt = """
+从旧版本升上来，设置迁移把我现在选着的模型换成了以前接力那个，委派、审查挪过去的模型后端也读不到。
+"""
+mode = "auto"
+group = "regression"
+tags = ["peck", "前端", "设置迁移", "写回"]
+max_rounds = 30
+timeout_min = 20
+
+[source]
+repo = "peck"
+commit = "e36866c"
+caches = ["node_modules"]

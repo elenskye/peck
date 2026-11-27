@@ -1,0 +1,12 @@
+
+[[test]]
+name = "重跑一页：画板、便签留在原来的位置，少的去掉，别的页的板还是不许用"
+group = "fail_to_pass"
+run = "node --test .eval/page-order.test.mjs"
+timeout_min = 2
+
+[[test]]
+name = "bench 原来的测试（只跑不起浏览器的 scheme）"
+group = "pass_to_pass"
+run = "node --test bench/test/scheme.test.js"
+timeout_min = 5

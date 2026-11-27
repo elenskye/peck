@@ -1,5 +1,5 @@
-# 跑完、放进隐藏测试以后在工作区里跑，退出码 0 算过。
-protect = ["test/slug.test.ts", "package.json"]
+# 原来的测试原样放在 files/ 里，判分前盖回去（模型可以加测试，判分用原来的）。
+protect = ["package.json"]
 
 [[test]]
 name = "每个空格、连着的、前后的"

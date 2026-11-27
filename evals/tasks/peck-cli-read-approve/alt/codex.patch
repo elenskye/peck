@@ -1,0 +1,249 @@
+diff --git a/HANDOFF.md b/HANDOFF.md
+index af2b69c..c1c75e1 100644
+--- a/HANDOFF.md
++++ b/HANDOFF.md
+@@ -1,5 +1,9 @@
+ # 当前交接
+ 
++## Claude Code 读文件审批
++
++当前评测工作区已修复 EDIT、AUTO 中项目内（含 `.git`）和临时目录内的 `Read` 审批。相关离线测试 25 项及 `pnpm check` 通过。较宽的 Gateway 测试有 9 项因沙箱限制本机端口而失败。真实 Claude Code 会话待验。
++
+ 更新：2026-11-25。**v1.1.12 做完、已提交、已装进 /Applications**（Claude Code 装的；Peck 在跑时自己换包会把自己换掉、签名也要钥匙串，所以不让 PLOOP 装）。第一次打开会连弹几个钥匙串框。站主写明了版本号、不分 Phase。规则在 [CLAUDE.md](./CLAUDE.md)，设计在 [docs/design.md](./docs/design.md)，实现在 [docs/architecture.md](./docs/architecture.md)，定位和之后要做的在 [docs/roadmap.md](./docs/roadmap.md)。没有在做的版本。
+ 
+ ## 这一版做了什么（1.1.12）
+diff --git a/docs/architecture.md b/docs/architecture.md
+index 8a2717f..314bb0f 100644
+--- a/docs/architecture.md
++++ b/docs/architecture.md
+@@ -118,6 +118,7 @@ Key 从钥匙串取。Gateway 自己不重发，只在错误上标能不能重
+ 
+ - **任务清单**：四家的清单都转成 `plan.updated`（过程最上面那一块）。Codex `turn/plan/updated`、Muse `session/todoListChanged`、Grok 的 ACP `plan`；Claude Code 旧的 `TodoWrite` 每次整份，2.1 起默认的 `TaskCreate` / `TaskUpdate` 一次一项（编号在结果「Task #N created」里），Peck 拼成整份（v1.1.3）。子任务里的清单不转。
+ - **Peck 替 CLI 批命令**（`runner.rs` 的 `rule_allows`）：EDIT、AUTO 里 CLI 要跑的命令先过 `permission::check_cli_command`（和 Peck Loop 同一套，高危多看两类，见「权限和高危」），这一档 Peck 自己也不会问的直接批、不弹卡片；装依赖、起常驻进程、高危的照旧给站主，高危的卡片带原因（`reason`）。PLAN、改文件、MCP 的审批不替它批。
++- **Claude Code 读文件**：EDIT、AUTO 里，Peck 解析读取请求的绝对路径，一次性批准项目内（含 `.git`）、`/tmp` 和系统临时目录里的读取。指向范围外的符号链接和其他审批请求按原有规则处理。
+ - **脚本 Hook**（v1.1.4，`cli_hooks.rs`）：Peck 替 CLI 跑开场时、发话时、收尾时三个（见「脚本 Hook」）。
+ - **信任文件夹**（`trust.rs`，v1.1.8）：CLI 没信任项目文件夹时会悄悄少干事（Muse 不连 Peck 挂给它的工具，Grok、Codex 不读项目里的配置，Claude Code 不连 `.mcp.json` 里没批过的服务器）。起 CLI 之前只读地看一眼（Muse 读它的 `trust.json`、Grok 跑 `grok inspect --json`、Codex 读 `config.toml` 的 `[projects]` 且项目里有 `.codex/`、Claude Code 看项目有没有 `.mcp.json`）；没信任、站主也没批过，发 `trust.prompt` 等回答（`Control::Approve`，编号 `trust-<任务 id>`）。批了记进项目设置 `trusted`（Peck 自己记，`project_trust` 能关），之后每次起 CLI 带官方的开关：Muse `serve --trust-workspace`、Codex `-c projects={"<文件夹>"={trust_level="trusted"}}`（点分的写法它不认）、Claude Code `--settings {"enableAllProjectMcpServers":true}`，都只对这一次进程；Grok 没有只这一次的，用 `grok --trust mcp list` 让它自己记进信任表。Peck 不直接写任何 CLI 的文件。NOT NOW 记在内存里，这次打开不再问；转发 `/compact` 不问。
+ - **提问**（v1.1.9，`convert::ask_event`）：三家的提问都是 `questions: [{header, question, options}]`。只有一个单选的问题照旧（`question` + `options`）；一次问几个、或者能多选的，每个问题自己的选项放进 `user_input.requested` 的 `questions`，卡片一个个画，`Control::Answer.answers` 照顺序带每个问题的答案，各家照它的格式回（Muse 每个问题一条 `freeText`，Codex 按问题 id 一组 `answers`，Claude Code `answers[问题原文]`、多选用「, 」连）。以前只画第一个问题的选项、一个回答填给全部。
+diff --git a/src-tauri/src/gateway/convert/claude_code.rs b/src-tauri/src/gateway/convert/claude_code.rs
+index f2fe3f2..0c54612 100644
+--- a/src-tauri/src/gateway/convert/claude_code.rs
++++ b/src-tauri/src/gateway/convert/claude_code.rs
+@@ -609,10 +609,11 @@ impl LineConverter for ClaudeCodeConverter {
+                                 call_id: request["tool_use_id"].as_str().map(str::to_string),
+                                 kind,
+                                 title,
+-                                detail: input["command"]
+-                                    .as_str()
+-                                    .or(input["file_path"].as_str())
+-                                    .map(str::to_string),
++                                detail: match kind {
++                                    ToolKind::Read => input["file_path"].as_str(),
++                                    _ => input["command"].as_str().or(input["file_path"].as_str()),
++                                }
++                                .map(str::to_string),
+                                 high_risk: false,
+                                 options,
+                             }
+diff --git a/src-tauri/src/gateway/runner.rs b/src-tauri/src/gateway/runner.rs
+index d56c1e6..f9c4909 100644
+--- a/src-tauri/src/gateway/runner.rs
++++ b/src-tauri/src/gateway/runner.rs
+@@ -16,7 +16,7 @@ use crate::harness::run::permission_of;
+ use crate::run::ActiveRunContext;
+ use crate::state::AppState;
+ use std::collections::HashMap;
+-use std::path::PathBuf;
++use std::path::{Path, PathBuf};
+ use std::sync::{Arc, Mutex, OnceLock};
+ use tauri::ipc::Channel;
+ use tokio::sync::mpsc;
+@@ -235,6 +235,7 @@ pub(crate) fn start_engine_run(
+     let id = run_id.clone();
+     let rule_tx = control_tx.clone();
+     let rule_root = cwd.clone();
++    let rule_engine = engine.clone();
+     tokio::spawn(async move {
+         let last_text = Arc::new(Mutex::new(String::new()));
+         let seen = last_text.clone();
+@@ -257,7 +258,7 @@ pub(crate) fn start_engine_run(
+             // 委派出去的子任务（v0.9 B1，事件带 subagent_id）是 Peck Loop 自己按档位问的，不替它批、不改卡片。
+             // Peck 自己的 Hook 卡片（v1.1.4，`cli_hooks.rs`）原样给站主，不按命令的规则替他批。
+             if e.subagent_id.is_none() && !super::cli_hooks::is_hook_card(&e.body) {
+-                if let Some(request_id) = rule_allows(level, &e.body, &rule_root, &allowed) {
++                if let Some(request_id) = rule_allows(level, &e.body, &rule_root, &allowed, &rule_engine) {
+                     let _ = rule_tx.send(Control::ApproveByRule { request_id });
+                     return;
+                 }
+@@ -578,10 +579,8 @@ pub(crate) fn folders_note(folders: &[(PathBuf, bool)], level: PermissionLevel)
+     format!("\n\n<peck-folders>\nThis project also uses these folders outside the working directory (absolute paths):\n{}\n</peck-folders>", lines.join("\n"))
+ }
+ 
+-/// 界面 → 引擎：审批、回答、追加、打断。任务已经结束就报错。
+-/// CLI 发来的一条审批能不能按 Peck 的规则直接批：EDIT、AUTO 档里要跑的命令，Peck Loop 这一档也不会问的。
+-/// 能批给回 request_id。PLAN 不替它批（CLI 自己的只读模式说了算）；改文件、MCP 这些也照旧给站主。
+-pub(crate) fn rule_allows(level: PermissionLevel, body: &EventBody, root: &std::path::Path, allowed: &std::collections::HashSet<String>) -> Option<String> {
++/// CLI 发来的审批能按 Peck 的规则直接批时，给回 request_id。
++pub(crate) fn rule_allows(level: PermissionLevel, body: &EventBody, root: &Path, allowed: &std::collections::HashSet<String>, engine: &str) -> Option<String> {
+     use super::event::ToolKind;
+     use crate::harness::permission::{check_cli_command, Ask};
+     let EventBody::ApprovalRequested { request_id, kind, title, detail, high_risk: false, options, .. } = body else {
+@@ -607,6 +606,17 @@ pub(crate) fn rule_allows(level: PermissionLevel, body: &EventBody, root: &std::
+     };
+     let ok = match kind {
+         ToolKind::Run => matches!(check_cli_command(level, detail, root, allowed), Ask::No),
++        ToolKind::Read if engine == "claude-code" => {
++            let file = Path::new(detail);
++            // 跟随符号链接后再判断范围。macOS 的 /tmp 和 /private/tmp 指向同一个目录。
++            file.is_absolute()
++                && file.canonicalize().is_ok_and(|file| {
++                    [root, Path::new("/tmp"), &std::env::temp_dir()]
++                        .into_iter()
++                        .filter_map(|dir| dir.canonicalize().ok())
++                        .any(|dir| file.starts_with(dir))
++                })
++        }
+         // 改文件：EDIT、AUTO 本来就不问改项目里的；临时目录 Peck Loop 的沙箱也放开。别处、.git 里的照旧给站主。
+         // 一行一个文件（Codex 一次改几个文件时）：每个都在项目里才批。
+         ToolKind::Edit => detail.lines().filter(|l| !l.trim().is_empty()).all(|l| edit_in_bounds(std::path::Path::new(l.trim()), root)),
+@@ -1148,6 +1158,55 @@ mod tests {
+         assert_eq!(folders_note(&[], PermissionLevel::Edit), "");
+     }
+ 
++    #[test]
++    fn claude_code_read_approvals_stay_in_the_project_and_temp_dirs() {
++        use super::super::convert::{claude_code::ClaudeCodeConverter, LineConverter};
++
++        let id = format!("peck-read-{}", uuid::Uuid::new_v4());
++        let project = Path::new(env!("CARGO_MANIFEST_DIR")).join("target").join(&id);
++        let project_file = project.join("notes.txt");
++        let git_file = project.join(".git/HEAD");
++        std::fs::create_dir_all(git_file.parent().unwrap()).unwrap();
++        std::fs::write(&project_file, "notes").unwrap();
++        std::fs::write(&git_file, "ref: refs/heads/main\n").unwrap();
++        let screenshot = Path::new("/tmp").join(format!("{id}.png"));
++        let temp_file = std::env::temp_dir().join(&id);
++        std::fs::write(&screenshot, "image").unwrap();
++        std::fs::write(&temp_file, "temp").unwrap();
++        let outside = Path::new("/etc/hosts");
++        let link = project.join("outside-link");
++        std::os::unix::fs::symlink(outside, &link).unwrap();
++
++        let mut converter = ClaudeCodeConverter::new(Some(project.to_string_lossy().into_owned()));
++        let allowed = std::collections::HashSet::new();
++        let canonical_screenshot = screenshot.canonicalize().unwrap();
++        for (file, expect_allowed) in [
++            (project_file.as_path(), true),
++            (git_file.as_path(), true),
++            (screenshot.as_path(), true),
++            (canonical_screenshot.as_path(), true),
++            (temp_file.as_path(), true),
++            (outside, false),
++            (link.as_path(), false),
++        ] {
++            let request = serde_json::json!({"type": "control_request", "request_id": "r1", "request": {
++                "subtype": "can_use_tool", "tool_name": "Read", "input": {"file_path": file, "command": screenshot}
++            }});
++            let events = converter.feed(&request);
++            let body = &events[0].body;
++            for level in [PermissionLevel::Edit, PermissionLevel::Auto, PermissionLevel::Plan] {
++                let approved = rule_allows(level, body, &project, &allowed, "claude-code");
++                let expected = (expect_allowed && level != PermissionLevel::Plan).then_some("r1");
++                assert_eq!(approved.as_deref(), expected, "{level:?}: {file:?}");
++            }
++            assert!(rule_allows(PermissionLevel::Edit, body, &project, &allowed, "grok").is_none());
++        }
++
++        std::fs::remove_file(temp_file).unwrap();
++        std::fs::remove_file(screenshot).unwrap();
++        std::fs::remove_dir_all(project).unwrap();
++    }
++
+     #[test]
+     fn peck_approves_plain_cli_commands_by_its_own_rules() {
+         use super::super::event::{ApprovalDecision, ToolKind};
+@@ -1166,29 +1225,29 @@ mod tests {
+         let edit = PermissionLevel::Edit;
+         // 读、查、构建、测试：Peck 的 EDIT 不问，替 CLI 批掉。
+         for cmd in ["/bin/zsh -lc 'cat CLAUDE.md ROADMAP.md'", "git status --short && git branch --show-current", "rg -n peck src", "pnpm test"] {
+-            assert_eq!(rule_allows(edit, &ask(ToolKind::Run, cmd, false), root, &none).as_deref(), Some("r1"), "{cmd}");
++            assert_eq!(rule_allows(edit, &ask(ToolKind::Run, cmd, false), root, &none, "codex").as_deref(), Some("r1"), "{cmd}");
+         }
+         // 装依赖、起常驻进程：EDIT 照旧问；「总是允许」过的就不问；AUTO 不问。
+-        assert!(rule_allows(edit, &ask(ToolKind::Run, "/bin/zsh -lc 'pnpm install'", false), root, &none).is_none());
+-        assert!(rule_allows(edit, &ask(ToolKind::Run, "pnpm dev", false), root, &none).is_none());
++        assert!(rule_allows(edit, &ask(ToolKind::Run, "/bin/zsh -lc 'pnpm install'", false), root, &none, "codex").is_none());
++        assert!(rule_allows(edit, &ask(ToolKind::Run, "pnpm dev", false), root, &none, "codex").is_none());
+         let deps: std::collections::HashSet<String> = ["install-deps".to_string()].into();
+-        assert!(rule_allows(edit, &ask(ToolKind::Run, "pnpm install", false), root, &deps).is_some());
+-        assert!(rule_allows(PermissionLevel::Auto, &ask(ToolKind::Run, "pnpm dev", false), root, &none).is_some());
++        assert!(rule_allows(edit, &ask(ToolKind::Run, "pnpm install", false), root, &deps, "codex").is_some());
++        assert!(rule_allows(PermissionLevel::Auto, &ask(ToolKind::Run, "pnpm dev", false), root, &none, "codex").is_some());
+         // 高危、引擎自己标了高危、PLAN、不是命令的：都给站主。
+-        assert!(rule_allows(edit, &ask(ToolKind::Run, "rm -rf /etc/x", false), root, &none).is_none());
++        assert!(rule_allows(edit, &ask(ToolKind::Run, "rm -rf /etc/x", false), root, &none, "codex").is_none());
+         // 项目里删东西不问（v1.1.11），替 CLI 批掉。
+-        assert!(rule_allows(edit, &ask(ToolKind::Run, "rm -rf build", false), root, &none).is_some());
+-        assert!(rule_allows(PermissionLevel::Auto, &ask(ToolKind::Run, "git push", false), root, &none).is_none());
+-        assert!(rule_allows(edit, &ask(ToolKind::Run, "cat a", true), root, &none).is_none());
+-        assert!(rule_allows(PermissionLevel::Plan, &ask(ToolKind::Run, "cat a", false), root, &none).is_none());
+-        assert!(rule_allows(edit, &ask(ToolKind::Edit, "a.txt", false), root, &none).is_none());
++        assert!(rule_allows(edit, &ask(ToolKind::Run, "rm -rf build", false), root, &none, "codex").is_some());
++        assert!(rule_allows(PermissionLevel::Auto, &ask(ToolKind::Run, "git push", false), root, &none, "codex").is_none());
++        assert!(rule_allows(edit, &ask(ToolKind::Run, "cat a", true), root, &none, "codex").is_none());
++        assert!(rule_allows(PermissionLevel::Plan, &ask(ToolKind::Run, "cat a", false), root, &none, "codex").is_none());
++        assert!(rule_allows(edit, &ask(ToolKind::Edit, "a.txt", false), root, &none, "codex").is_none());
+         // 改文件：项目里、临时目录里的替它批；项目外、.git 里、带 .. 的、PLAN 的不批。
+-        assert!(rule_allows(edit, &ask(ToolKind::Edit, "/p/src/a.ts", false), root, &none).is_some());
+-        assert!(rule_allows(PermissionLevel::Auto, &ask(ToolKind::Edit, "/tmp/grok-icons.html", false), root, &none).is_some());
+-        assert!(rule_allows(edit, &ask(ToolKind::Edit, "/Users/x/.zshrc", false), root, &none).is_none());
+-        assert!(rule_allows(edit, &ask(ToolKind::Edit, "/p/.git/config", false), root, &none).is_none());
+-        assert!(rule_allows(edit, &ask(ToolKind::Edit, "/p/../etc/hosts", false), root, &none).is_none());
+-        assert!(rule_allows(PermissionLevel::Plan, &ask(ToolKind::Edit, "/p/a.ts", false), root, &none).is_none());
++        assert!(rule_allows(edit, &ask(ToolKind::Edit, "/p/src/a.ts", false), root, &none, "codex").is_some());
++        assert!(rule_allows(PermissionLevel::Auto, &ask(ToolKind::Edit, "/tmp/grok-icons.html", false), root, &none, "codex").is_some());
++        assert!(rule_allows(edit, &ask(ToolKind::Edit, "/Users/x/.zshrc", false), root, &none, "codex").is_none());
++        assert!(rule_allows(edit, &ask(ToolKind::Edit, "/p/.git/config", false), root, &none, "codex").is_none());
++        assert!(rule_allows(edit, &ask(ToolKind::Edit, "/p/../etc/hosts", false), root, &none, "codex").is_none());
++        assert!(rule_allows(PermissionLevel::Plan, &ask(ToolKind::Edit, "/p/a.ts", false), root, &none, "codex").is_none());
+         // 高危的命令：界面上那一份标红、只给批准一次和不行。
+         match flag_high_risk(&ask(ToolKind::Run, "/bin/zsh -lc 'rm -f /etc/a.html'", false), root) {
+             Some(EventBody::ApprovalRequested { high_risk: true, options, reason, .. }) => {
+@@ -1200,7 +1259,7 @@ mod tests {
+         // 临时目录里删东西不算高危（v1.1.11）。
+         assert!(flag_high_risk(&ask(ToolKind::Run, "/bin/zsh -lc 'rm -f /tmp/a.html'", false), root).is_none());
+         assert!(flag_high_risk(&ask(ToolKind::Run, "cat a", false), root).is_none());
+-        assert!(rule_allows(edit, &ask(ToolKind::Mcp, "dw.write_board", false), root, &none).is_none());
++        assert!(rule_allows(edit, &ask(ToolKind::Mcp, "dw.write_board", false), root, &none, "codex").is_none());
+     }
+ 
+     #[test]
+@@ -1366,10 +1425,10 @@ mod route_tests {
+         };
+         let root = std::path::Path::new("/tmp");
+         let none = std::collections::HashSet::new();
+-        assert_eq!(rule_allows(PermissionLevel::Edit, &ask("用 MCP peck · git_commit？"), root, &none).as_deref(), Some("q1"));
+-        assert_eq!(rule_allows(PermissionLevel::Edit, &ask("MCP peck · ask_user"), root, &none).as_deref(), Some("q1"));
+-        assert_eq!(rule_allows(PermissionLevel::Edit, &ask("用 MCP dw · write_board？"), root, &none), None, "别的 MCP 照旧问站主");
+-        assert_eq!(rule_allows(PermissionLevel::Plan, &ask("用 MCP peck · git_commit？"), root, &none), None);
++        assert_eq!(rule_allows(PermissionLevel::Edit, &ask("用 MCP peck · git_commit？"), root, &none, "codex").as_deref(), Some("q1"));
++        assert_eq!(rule_allows(PermissionLevel::Edit, &ask("MCP peck · ask_user"), root, &none, "codex").as_deref(), Some("q1"));
++        assert_eq!(rule_allows(PermissionLevel::Edit, &ask("用 MCP dw · write_board？"), root, &none, "codex"), None, "别的 MCP 照旧问站主");
++        assert_eq!(rule_allows(PermissionLevel::Plan, &ask("用 MCP peck · git_commit？"), root, &none, "codex"), None);
+         // Codex 改项目里的文件（一行一个路径）：EDIT 批；有一个在项目外就给站主。
+         let edit = |detail: &str| EventBody::ApprovalRequested {
+             reason: None,
+@@ -1382,10 +1441,10 @@ mod route_tests {
+             options: vec![ApprovalDecision::AllowOnce, ApprovalDecision::DenyOnce],
+         };
+         let proj = std::path::Path::new("/proj");
+-        assert_eq!(rule_allows(PermissionLevel::Edit, &edit("/proj/a.py\n/proj/b/c.py"), proj, &none).as_deref(), Some("q1"));
+-        assert_eq!(rule_allows(PermissionLevel::Edit, &edit("/proj/a.py\n/etc/hosts"), proj, &none), None);
+-        assert_eq!(rule_allows(PermissionLevel::Plan, &edit("/proj/a.py"), proj, &none), None);
++        assert_eq!(rule_allows(PermissionLevel::Edit, &edit("/proj/a.py\n/proj/b/c.py"), proj, &none, "codex").as_deref(), Some("q1"));
++        assert_eq!(rule_allows(PermissionLevel::Edit, &edit("/proj/a.py\n/etc/hosts"), proj, &none, "codex"), None);
++        assert_eq!(rule_allows(PermissionLevel::Plan, &edit("/proj/a.py"), proj, &none, "codex"), None);
+         // 提议 Skill 不写盘：PLAN 也批（v0.10 C3）。
+-        assert_eq!(rule_allows(PermissionLevel::Plan, &ask("MCP peck · create_skill"), root, &none).as_deref(), Some("q1"));
++        assert_eq!(rule_allows(PermissionLevel::Plan, &ask("MCP peck · create_skill"), root, &none, "codex").as_deref(), Some("q1"));
+     }
+ }

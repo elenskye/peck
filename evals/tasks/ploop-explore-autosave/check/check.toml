@@ -1,0 +1,14 @@
+# 原来的测试原样放在 files/ 里，判分前盖回去（模型可以加测试，判分用原来的）。
+protect = ["package.json", "src/config/defaults.ts"]
+
+[[test]]
+name = "存盘的设置读回来：自动保存间隔、多段下划线的键"
+group = "fail_to_pass"
+run = "node --test test/eval_check.test.ts"
+timeout_min = 2
+
+[[test]]
+name = "原来的测试"
+group = "pass_to_pass"
+run = "node --test test/settings.test.ts test/editor.test.ts"
+timeout_min = 2

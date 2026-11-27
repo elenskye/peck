@@ -1,0 +1,16 @@
+
+[[append]]
+file = "src-tauri/src/harness/tools/bash.rs"
+from = "append/bash.rs"
+
+[[test]]
+name = "沙箱规则挡住老的文件钥匙串服务，原来挡的照旧、联网要用的不挡"
+group = "fail_to_pass"
+run = "T=$(mktemp -d); PECK_DATA_DIR=$T/data PECK_SHADOW_ROOT=$T/shadow cargo test -q --manifest-path src-tauri/Cargo.toml --lib harness::tools::bash::eval_check::"
+timeout_min = 10
+
+[[test]]
+name = "bash 工具原来的测试（含真起沙箱的）"
+group = "pass_to_pass"
+run = "T=$(mktemp -d); PECK_DATA_DIR=$T/data PECK_SHADOW_ROOT=$T/shadow cargo test -q --manifest-path src-tauri/Cargo.toml --lib harness::tools::bash::tests::"
+timeout_min = 10

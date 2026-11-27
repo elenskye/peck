@@ -1,0 +1,24 @@
+diff --git a/src-tauri/src/harness/tools/bash.rs b/src-tauri/src/harness/tools/bash.rs
+index a2e4451..8b2eee2 100644
+--- a/src-tauri/src/harness/tools/bash.rs
++++ b/src-tauri/src/harness/tools/bash.rs
+@@ -207,7 +207,7 @@ pub fn sandbox_profile(root: &Path, temp: &Path, home: &Path, sandbox: Sandbox,
+          (deny file-write*)\
+          (allow file-write* {})\
+          (deny file-write* {})\
+-         (deny mach-lookup (global-name \"com.apple.securityd\") (global-name \"com.apple.securityd.xpc\"))\
++         {KEYCHAIN}\
+          (deny lsopen)\
+          (deny appleevent-send)",
+         writable.join(" "),
+@@ -215,6 +215,10 @@ pub fn sandbox_profile(root: &Path, temp: &Path, home: &Path, sandbox: Sandbox,
+     )
+ }
+ 
++/// 钥匙串的几个服务（v1.1.11）：命令碰不到钥匙串。`com.apple.SecurityServer` 是老的文件钥匙串，命令的 HOME 是 Peck 给的，
++/// 里面没有钥匙串，不挡的话 Chrome 这类程序一起来系统就连弹「Keychain Not Found」（2026-11-25 PLOOP 起无头 Chrome 时弹了一串）。
++const KEYCHAIN: &str = "(deny mach-lookup (global-name \"com.apple.SecurityServer\") (global-name \"com.apple.securityd\") (global-name \"com.apple.securityd.xpc\"))";
++
+ /// 增量的输出：按 UTF-8 切好，不切坏多字节字符。
+ struct Utf8Stream {
+     pending: Vec<u8>,

@@ -1,0 +1,304 @@
+diff --git a/src/App.tsx b/src/App.tsx
+index 4bfd336..7e4d036 100644
+--- a/src/App.tsx
++++ b/src/App.tsx
+@@ -19,7 +19,7 @@ import { ProjectPage } from "@/shell/ProjectPage";
+ import type { InboxItem, LeftActions } from "@/shell/LeftColumn";
+ import { UsagePage } from "@/shell/UsagePage";
+ import { AgentsPanel } from "@/shell/AgentsPanel";
+-import { PLOOP_ID, cliModelOf, ploopMain, sendEffort } from "@/shell/ModelPicker";
++import { PLOOP_ID, bareName, cliModelOf, ploopMain, sendEffort } from "@/shell/ModelPicker";
+ import { Icon } from "@/ui";
+ 
+ export interface TermEntry {
+@@ -56,6 +56,7 @@ const App: React.FC = () => {
+   const [apiStatus, setApiStatus] = useState<ApiStatus | null>(null);
+   /** 模型列表（「谁来干」）。 */
+   const [entries, setEntries] = useState<ModelEntry[]>([]);
++  const entriesRequest = useRef(0);
+   /** 统一事件：任务号 → 过程（Peck Loop、CLI 引擎的任务）。 */
+   const [agentEvents, setAgentEvents] = useState<Record<string, AgentEvent[]>>({});
+   /** 这次打开 App 以后发出去、还没做完的任务：任务号 → 它在哪个项目、哪个任务里。 */
+@@ -96,7 +97,14 @@ const App: React.FC = () => {
+     try { const status = await api.status(); setApiStatus(status); return status; } catch (e) { say(e); return null; }
+   }, [say]);
+   const refreshEntries = useCallback(async () => {
+-    try { const list = await ipc.gatewayModels(); rememberEntries(list); setEntries(list); } catch (e) { say(e); }
++    const request = ++entriesRequest.current;
++    try {
++      const list = await ipc.gatewayModels();
++      // 钥匙串读完后的列表可能先回来，保留最新一次的结果。
++      if (request !== entriesRequest.current) return;
++      rememberEntries(list);
++      setEntries(list);
++    } catch (e) { say(e); }
+   }, [say]);
+ 
+   useEffect(() => {
+@@ -136,7 +144,7 @@ const App: React.FC = () => {
+   const swapRef = useRef(swapOnce);
+   swapRef.current = swapOnce;
+   const [quotaDismissed, setQuotaDismissed] = useState<string | null>(null);
+-  const chosenId = useMemo(() => (settings.pick === PLOOP_ID ? PLOOP_ID : chosenEntry(entries, settings)?.id ?? null), [entries, settings]);
++  const chosenId = useMemo(() => chosenEntry(entries, settings)?.id ?? null, [entries, settings]);
+   const hint = useMemo(() => {
+     const h = quotaHint(involvedIds(settings, chosenId), entries, clients, settings.quotaWarn);
+     return h && `${h.from}|${h.text}` !== quotaDismissed ? h : null;
+@@ -378,11 +386,14 @@ const App: React.FC = () => {
+       model = cliModelOf(e, s);
+       effort = sendEffort(e, s);
+     }
+-    // PLOOP（v1.1.2）：主角色是 ploop.main（现在用不了就是第一个能用的 API 模型），子代理后端照设置 → AGENTS 准备。
+     // 以前存的 API 单干（api:…）也当 PLOOP 的主角色发。
+     const ploop = who === PLOOP_ID || who.startsWith("api:");
+     const main = ploop ? (who.startsWith("api:") ? entries.find((e) => e.id === who) ?? null : ploopMain(entries, s)) : null;
+-    if (ploop && !main) { say("PLOOP 还没有能用的主角色：先在设置里配一家的 Key"); return false; }
++    if (ploop && !main?.available) {
++      const id = who === PLOOP_ID ? s.ploop.main : who;
++      say(id ? `PLOOP 主角色 ${main?.label ?? bareName(id)} 暂不可用` : "PLOOP 还没有能用的主角色：先在设置里配 Key");
++      return false;
++    }
+     try {
+       let target = taskId;
+       if (!target) {
+diff --git a/src/shell/AgentsPanel.tsx b/src/shell/AgentsPanel.tsx
+index c2efdd3..bca136c 100644
+--- a/src/shell/AgentsPanel.tsx
++++ b/src/shell/AgentsPanel.tsx
+@@ -10,7 +10,7 @@ import { ipc, type CliModel, type CliModels } from "@/lib/ipc";
+ import type { AppSettings } from "@/lib/settings";
+ import { ago, cn, entryDot } from "@/lib/utils";
+ import { Dot, FoldBtn, Icon, Info, MenuChip, ModHead } from "@/ui";
+-import { cliEngine, defaultEffort, firstOf, flowOf, labelOf, money, pickable, ploopMain, whoShort, type FlowKind } from "@/shell/ModelPicker";
++import { bareName, cliEngine, defaultEffort, firstOf, flowOf, labelOf, money, pickable, ploopMain, whoShort, type FlowKind } from "@/shell/ModelPicker";
+ 
+ const priceOf = (e: ModelEntry) => {
+   if (!e.price) return "价格未知";
+@@ -80,9 +80,8 @@ const EffortRow: React.FC<{ options: string[]; value: string; onChange: (v: stri
+ 
+ export const AgentsPanel: React.FC<Props> = ({ entries, value, settings, onSettings, disabled, onOpenSettings, grow, solo, onFold: fold, flash, say }) => {
+   const folded = !solo && !!settings.fold.agents;
+-  const options = pickable(entries);
+-  const main = ploopMain(entries, settings);
+   const flow = value ? flowOf(value) : null;
++  const options = pickable(entries, !!settings.ploop.main || flow === "ploop");
+   const ref = useRef<HTMLDivElement>(null);
+   const [lit, setLit] = useState(false);
+   useEffect(() => {
+@@ -98,11 +97,6 @@ export const AgentsPanel: React.FC<Props> = ({ entries, value, settings, onSetti
+     if (!e) return;
+     onSettings({ pick: id, picks: { ...settings.picks, [flowOf(e)]: id } });
+   };
+-  // PLOOP 主角色没选过（或选的那个现在用不了）时显示的是第一项：把它真的存下来，发任务和输入框下那行才对得上。
+-  useEffect(() => {
+-    if (flow !== "ploop" || !main || main.id === settings.ploop.main) return;
+-    onSettings({ ploop: { ...settings.ploop, main: main.id } });
+-  }, [flow, main, settings.ploop, onSettings]);
+   // 头上一行放不下就截断，收起 / 展开的按钮不会被挤出去（站主 11-17 的 Bug：接力的长名字把按钮挤没了，重启也打不开）。
+   const note = folded ? whoShort(value, settings, entries, false) : disabled ? "在跑，跑完再换" : undefined;
+ 
+@@ -127,9 +121,7 @@ export const AgentsPanel: React.FC<Props> = ({ entries, value, settings, onSetti
+           </div>
+           {flow === "cli" && value && <CliBody entries={entries} value={value} settings={settings} onSettings={onSettings} choose={choose} disabled={disabled} say={say} />}
+           {/* PLOOP：主角色（只列 API 模型）和它的思考强度；子代理在设置 → AGENTS（站主 11-17：进阶的放设置）。 */}
+-          {flow === "ploop" && main && (
+-            <ApiBody entries={options} value={main} settings={settings} onSettings={onSettings} choose={(id) => onSettings({ ploop: { ...settings.ploop, main: id } })} disabled={disabled} label="主角色" />
+-          )}
++          {flow === "ploop" && <ApiBody entries={entries} settings={settings} onSettings={onSettings} disabled={disabled} />}
+           {!value && (
+             <button type="button" className="pk-menu-action agents-more" onClick={() => onOpenSettings()}>
+               <Icon name="plus" size={12} />配 Key、看 CLI 检测<em>设置</em>
+@@ -141,23 +133,21 @@ export const AgentsPanel: React.FC<Props> = ({ entries, value, settings, onSetti
+   );
+ };
+ 
+-/** 模型名收短：去掉供应商前缀（目录里没有的 id 也能显示）。 */
+-const bareName = (id: string) => id.replace(/^(api|cli):/, "").replace(/^[a-z-]+\//, "");
+-
+-/** 选一个模型的下拉（设置里的子代理用）。`off` 给了就能不选（写成 `off` 的字）。
++/** 选一个模型的下拉。`off` 给了就能不选（写成 `off` 的字）。
+  *  CLI 不带版本号（站主 11-17：版本在设置 → CLI 里看）；API 模型带价格（每百万 token）。 */
+ export const ModelChip: React.FC<{ label: string; entries: ModelEntry[]; value: string; off?: string; disabled?: boolean; onChange: (id: string) => void }> = ({ label: aria, entries, value, off, disabled, onChange }) => {
+   const chosen = entries.find((e) => e.id === value) ?? null;
+   const groups: Array<{ key: string; title: string; items: ModelEntry[] }> = [];
+-  for (const e of entries) {
++  for (const e of entries.filter((e) => e.available)) {
+     const key = e.group === "cli" ? "cli" : e.provider;
+     let g = groups.find((x) => x.key === key);
+     if (!g) groups.push((g = { key, title: e.group === "cli" ? "CLI" : e.providerLabel.toUpperCase(), items: [] }));
+     g.items.push(e);
+   }
+-  const label = chosen ? labelOf(chosen) : value ? bareName(value).toUpperCase() : off ?? "选一个";
++  const name = chosen ? labelOf(chosen) : value ? bareName(value).toUpperCase() : off ?? "选一个";
++  const label = value && !chosen?.available ? `${name} · 暂不可用` : name;
+   return (
+-    <MenuChip sm disabled={disabled} ariaLabel={aria} title={label} dot={chosen ? (chosen.group === "cli" ? entryDot(chosen.id) : "api") : undefined} label={label}>
++    <MenuChip sm disabled={disabled || (!off && !groups.length)} ariaLabel={aria} title={label} dot={chosen?.available ? (chosen.group === "cli" ? entryDot(chosen.id) : "api") : undefined} label={label}>
+       {(close) => (
+         <>
+           {off && (
+@@ -203,37 +193,22 @@ const PickList: React.FC<{ items: ModelEntry[]; value: ModelEntry; choose: (id:
+   </ul>
+ );
+ 
+-const ApiBody: React.FC<{ entries: ModelEntry[]; value: ModelEntry; settings: AppSettings; onSettings: Props["onSettings"]; choose: (id: string) => void; disabled: boolean; label?: string }> = ({ entries, value, settings, onSettings, choose, disabled, label = "模型" }) => {
+-  const groups: Array<{ key: string; title: string; items: ModelEntry[] }> = [];
+-  for (const e of entries.filter((x) => flowOf(x) === "api")) {
+-    let g = groups.find((x) => x.key === e.provider);
+-    if (!g) groups.push((g = { key: e.provider, title: e.providerLabel.toUpperCase(), items: [] }));
+-    g.items.push(e);
+-  }
+-  const thinking = value.efforts.length > 0 && value.thinking !== "never";
+-  const effortOptions = value.thinking === "always" ? value.efforts : ["off", ...value.efforts];
+-  const effort = settings.efforts[value.id] ?? defaultEffort(value);
++const ApiBody: React.FC<Pick<Props, "entries" | "settings" | "onSettings" | "disabled">> = ({ entries, settings, onSettings, disabled }) => {
++  const main = ploopMain(entries, settings);
++  const id = settings.ploop.main || main?.id;
++  const effortOptions = main?.available && main.thinking !== "never" && main.efforts.length
++    ? (main.thinking === "always" ? main.efforts : ["off", ...main.efforts]) : [];
++  const effort = main ? settings.efforts[main.id] ?? defaultEffort(main) : "";
+   return (
+     <>
+       <div className="agents-row">
+-        <span className="agents-k">{label}</span>
+-        <MenuChip sm disabled={disabled} ariaLabel={label} title={labelOf(value)} dot="api" label={labelOf(value)}>
+-          {(close) => groups.map((g, gi) => (
+-            <React.Fragment key={g.key}>
+-              {gi > 0 && <div className="pk-menu-sep" />}
+-              <p className="pk-menu-group">{g.title}{gi === 0 && <em className="menu-group-note">每百万 token</em>}</p>
+-              {g.items.map((e) => (
+-                <button key={e.id} type="button" role="menuitem" className={value.id === e.id ? "pk-menu-item is-on" : "pk-menu-item"} onClick={() => { choose(e.id); close(); }}>
+-                  <Dot kind="api" />
+-                  <b>{labelOf(e)}</b>
+-                  <span>{priceOf(e)}</span>
+-                </button>
+-              ))}
+-            </React.Fragment>
+-          ))}
+-        </MenuChip>
++        <span className="agents-k">主角色</span>
++        {id ? (
++          <ModelChip label="主角色" entries={entries.filter((e) => e.group === "peck")} value={id} disabled={disabled}
++            onChange={(id) => onSettings({ ploop: { ...settings.ploop, main: id } })} />
++        ) : <span>先在设置里配 Key</span>}
+       </div>
+-      {thinking && <EffortRow options={effortOptions} value={effortOptions.includes(effort) ? effort : defaultEffort(value)} disabled={disabled} onChange={(v) => onSettings({ efforts: { ...settings.efforts, [value.id]: v } })} />}
++      {main && effortOptions.length > 0 && <EffortRow options={effortOptions} value={effortOptions.includes(effort) ? effort : defaultEffort(main)} disabled={disabled} onChange={(v) => onSettings({ efforts: { ...settings.efforts, [main.id]: v } })} />}
+     </>
+   );
+ };
+diff --git a/src/shell/MiddleColumn.tsx b/src/shell/MiddleColumn.tsx
+index 758505b..40b10e5 100644
+--- a/src/shell/MiddleColumn.tsx
++++ b/src/shell/MiddleColumn.tsx
+@@ -101,9 +101,9 @@ const QuotaLine: React.FC<{ quota: QuotaBar }> = ({ quota: { hint, swapped, onOn
+   </div>
+ );
+ 
+-/** 选中的「谁来干」：记住的那个（CLI 或 PLOOP）还能用就用它，不然 PLOOP，再不然列表里第一个。v1.1.2 起没有 API 单干。 */
++/** 选中的「谁来干」：保留已选的 PLOOP，CLI 要检测到才用。 */
+ export function chosenEntry(entries: ModelEntry[], settings: AppSettings): ModelEntry | null {
+-  const list = pickable(entries);
++  const list = pickable(entries, settings.pick === PLOOP_ID);
+   return list.find((e) => e.id === settings.pick && e.group !== "peck") ?? list.find((e) => e.id === PLOOP_ID) ?? list.find((e) => e.group === "cli") ?? null;
+ }
+ 
+@@ -469,10 +469,10 @@ const Composer: React.FC<Props & {
+         const last = lastChanged(runs);
+         if (!last) { say("这个任务还没有改过文件（或者都撤销了），没什么可审的"); return; }
+         // 用现在这个审（换个引擎再 /review 就是别家来审）；PLOOP 用主角色（它还能派 auditor）。
+-        const pick = who?.id === PLOOP_ID ? ploopMain(entries, settings) : who;
+-        if (!pick) return;
+-        const ok = await onSend(reviewPrompt(last.run, last.index), pick.id, "plan", sendEffort(pick, settings), cliModelOf(pick, settings));
+-        if (ok) say(`${pick.label} 在审（PLAN，只读）`);
++        if (!who) return;
++        const pick = who.id === PLOOP_ID ? ploopMain(entries, settings) : who;
++        const ok = await onSend(reviewPrompt(last.run, last.index), who.id, "plan", sendEffort(who, settings), cliModelOf(who, settings));
++        if (ok && pick) say(`${pick.label} 在审（PLAN，只读）`);
+         return;
+       }
+       case "compact": {
+diff --git a/src/shell/ModelPicker.tsx b/src/shell/ModelPicker.tsx
+index 769d874..4a99be3 100644
+--- a/src/shell/ModelPicker.tsx
++++ b/src/shell/ModelPicker.tsx
+@@ -28,10 +28,10 @@ export const PLOOP_ENTRY: ModelEntry = {
+   },
+ };
+ 
+-/** 能选的：用得了的，加上 PLOOP（有一个能用的 API 模型才有）。 */
+-export function pickable(entries: ModelEntry[]): ModelEntry[] {
++/** 能选的：用得了的，加上 PLOOP（有一个能用的 API 模型，或要保留已有选择）。 */
++export function pickable(entries: ModelEntry[], keepPloop = false): ModelEntry[] {
+   const list = entries.filter((e) => e.available);
+-  return ploopable(list).length ? [...list, PLOOP_ENTRY] : list;
++  return keepPloop || ploopable(list).length ? [...list, PLOOP_ENTRY] : list;
+ }
+ 
+ /** PLOOP 里几格能选的：只有 API 模型（CLI 引擎 Peck 只当外壳，不进工作流）。 */
+@@ -81,6 +81,9 @@ export function labelOf(e: ModelEntry): string {
+   return e.account ? `${name} · ${e.account}` : name;
+ }
+ 
++/** 目录里没有的模型也能按 ID 显示。 */
++export const bareName = (id: string) => id.replace(/^(api|cli):/, "").replace(/^[a-z-]+\//, "");
++
+ interface WhoProps {
+   /** 能选的（已经滤掉用不了的）。 */
+   entries: ModelEntry[];
+@@ -250,10 +253,10 @@ export function sendEffort(e: ModelEntry | null, settings: { efforts: Record<str
+   return effortFor(e, settings.efforts);
+ }
+ 
+-/** PLOOP 的主角色（选的那个现在用不了就是列表里第一个 API 模型）。 */
++/** PLOOP 的主角色：保留已选模型的身份，没选过才用第一个可用的 API 模型。 */
+ export function ploopMain(entries: ModelEntry[], settings: { ploop?: { main?: string } }): ModelEntry | null {
+-  const list = ploopable(entries);
+-  return list.find((e) => e.id === settings.ploop?.main) ?? list[0] ?? null;
++  const id = settings.ploop?.main;
++  return (id ? entries.find((e) => e.id === id && e.group === "peck") : ploopable(entries)[0]) ?? null;
+ }
+ 
+ /** 短的一行（输入框下、AGENTS 收起时）：PLOOP 写「PLOOP · 主角色」，CLI 写它的名字。 */
+@@ -261,7 +264,8 @@ export function whoShort(e: ModelEntry | null, settings: AppSettings, entries: M
+   if (!e) return "还没选谁来干";
+   if (flowOf(e) !== "ploop") return labelOf(e);
+   const main = ploopMain(entries, settings);
+-  return main ? `PLOOP · ${labelOf(main)}` : "PLOOP";
++  const name = main ? labelOf(main) : settings.ploop.main && bareName(settings.ploop.main).toUpperCase();
++  return name ? `PLOOP · ${name}${main?.available ? "" : " · 暂不可用"}` : "PLOOP";
+ }
+ 
+ /** 全的一行（悬停看）：PLOOP 写主角色和它的思考强度；CLI 写模型和强度。 */
+@@ -275,6 +279,7 @@ export function whoText(
+   if (flow === "ploop") {
+     const main = ploopMain(entries, settings);
+     if (!main) return "PLOOP · 还没有能用的 API 模型";
++    if (!main.available) return `PLOOP · 主角色 ${labelOf(main)} 暂不可用`;
+     const v = main.efforts.length > 0 && main.thinking !== "never" ? settings.efforts[main.id] ?? defaultEffort(main) : null;
+     return ["PLOOP", `主角色 ${labelOf(main)}`, v ? (v === "off" ? "不思考" : `思考 ${v.toUpperCase()}`) : null, "子代理在设置 → AGENTS"].filter(Boolean).join(" · ");
+   }
+diff --git a/src/shell/SettingsPage.tsx b/src/shell/SettingsPage.tsx
+index 771a7c4..99667e7 100644
+--- a/src/shell/SettingsPage.tsx
++++ b/src/shell/SettingsPage.tsx
+@@ -635,8 +635,8 @@ const AgentsSettings: React.FC<Props> = ({ settings, onSettings, entries }) => {
+         <div className="set-block">
+           <Row name="主角色" />
+           <div className="set-line set-line--agent">
+-            <ModelChip label="PLOOP 的主角色" entries={apis} value={main?.id ?? ""} onChange={(id) => onSettings({ ploop: { ...settings.ploop, main: id } })} />
+-            <span>{effort(main)}</span>
++            <ModelChip label="PLOOP 的主角色" entries={entries.filter((e) => e.group === "peck")} value={settings.ploop.main || main?.id || ""} onChange={(id) => onSettings({ ploop: { ...settings.ploop, main: id } })} />
++            <span>{effort(main?.available ? main : null)}</span>
+           </div>
+         </div>
+       </div>
+@@ -652,7 +652,7 @@ const AgentsSettings: React.FC<Props> = ({ settings, onSettings, entries }) => {
+               </Row>
+               <div className="set-line set-line--agent">
+                 <ModelChip label={`${k.id} 用哪个模型`} entries={apis} value={chosen?.id ?? ""} off="跟主角色" disabled={!!s.off} onChange={(id) => patch(k.id, { model: id })} />
+-                <span>{effort(chosen ?? main)}</span>
++                <span>{effort(chosen ?? (main?.available ? main : null))}</span>
+                 <BoundedNumber unit="轮" label={`${k.id} 最多几轮`} min={5} max={400} off={!!s.off} value={s.rounds ?? k.rounds} onCommit={(v) => patch(k.id, { rounds: v })} />
+                 <span>{k.parallel !== null && <BoundedNumber unit="个同时" label={`${k.id} 同时最多几个`} min={1} max={8} off={!!s.off} value={s.parallel ?? k.parallel} onCommit={(v) => patch(k.id, { parallel: v })} />}</span>
+               </div>

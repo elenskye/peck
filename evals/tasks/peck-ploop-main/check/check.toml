@@ -1,0 +1,12 @@
+
+[[test]]
+name = "选过的暂时用不了还是它，没选过才用第一个能用的"
+group = "fail_to_pass"
+run = "node .eval/bundle-test.mjs .eval/ploop-main.test.ts"
+timeout_min = 3
+
+[[test]]
+name = "类型检查"
+group = "pass_to_pass"
+run = "node_modules/.bin/tsc --noEmit"
+timeout_min = 5

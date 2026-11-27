@@ -1,0 +1,67 @@
+diff --git a/src/emoji.ts b/src/emoji.ts
+index 12f9787..2de3952 100644
+--- a/src/emoji.ts
++++ b/src/emoji.ts
+@@ -1,10 +1,34 @@
+ /**
+- * 表情面板的两页和统计用的 emoji 表：照 Unicode 的 emoji-data.txt（Emoji=Yes），版本 16.0。
++ * 表情面板的两页和统计用的 emoji 表，取自 Unicode 17.0 的 emoji-data.txt（Emoji=Yes）。
++ * https://www.unicode.org/Public/17.0.0/ucd/emoji/emoji-data.txt
+  * 只收这两块：交通和地图（U+1F680–1F6FF）、符号和象形文字扩展-A（U+1FA70–1FAFF）。
+  */
+ export const PAGES: { name: string; from: number; to: number; ranges: [number, number][] }[] = [
+-  { name: "交通", from: 0x1F680, to: 0x1F6FF, ranges: [[0x1F680, 0x1F6C5], [0x1F6CB, 0x1F6D2], [0x1F6D5, 0x1F6D7], [0x1F6DC, 0x1F6E5], [0x1F6E9, 0x1F6E9], [0x1F6EB, 0x1F6EC], [0x1F6F0, 0x1F6F0], [0x1F6F3, 0x1F6FC]] },
+-  { name: "物品", from: 0x1FA70, to: 0x1FAFF, ranges: [[0x1FA70, 0x1FA7C], [0x1FA80, 0x1FA89], [0x1FA8F, 0x1FAC6], [0x1FACE, 0x1FADC], [0x1FADF, 0x1FAE9], [0x1FAF0, 0x1FAF8]] },
++  {
++    name: "交通", from: 0x1F680, to: 0x1F6FF,
++    ranges: [
++      [0x1F680, 0x1F6C5],
++      [0x1F6CB, 0x1F6D2],
++      [0x1F6D5, 0x1F6D8],
++      [0x1F6DC, 0x1F6E5],
++      [0x1F6E9, 0x1F6E9],
++      [0x1F6EB, 0x1F6EC],
++      [0x1F6F0, 0x1F6F0],
++      [0x1F6F3, 0x1F6FC],
++    ],
++  },
++  {
++    name: "物品", from: 0x1FA70, to: 0x1FAFF,
++    ranges: [
++      [0x1FA70, 0x1FA7C],
++      [0x1FA80, 0x1FA8A],
++      [0x1FA8E, 0x1FAC6],
++      [0x1FAC8, 0x1FAC8],
++      [0x1FACD, 0x1FADC],
++      [0x1FADF, 0x1FAEA],
++      [0x1FAEF, 0x1FAF8],
++    ],
++  },
+ ];
+ 
+ /** 这个码点是不是表里的 emoji。 */
+diff --git a/test/emoji.test.ts b/test/emoji.test.ts
+index f6eacca..e418147 100644
+--- a/test/emoji.test.ts
++++ b/test/emoji.test.ts
+@@ -9,3 +9,20 @@ test("table lookups", () => {
+   assert.equal(pageEmoji("交通")[0], "🚀");
+   assert.deepEqual(pageEmoji("没有这页"), []);
+ });
++
++test("Unicode 17 additions appear on their pages and unassigned gaps are excluded", () => {
++  const landslide = String.fromCodePoint(0x1F6D8);
++  const objects = [0x1FA8A, 0x1FA8E, 0x1FAC8, 0x1FACD, 0x1FAEA, 0x1FAEF]
++    .map((cp) => String.fromCodePoint(cp));
++  const unassigned = String.fromCodePoint(0x1F6D9, 0x1FA8B, 0x1FAC7, 0x1FACC, 0x1FAEB);
++  const transportPage = pageEmoji("交通");
++  const objectsPage = pageEmoji("物品");
++
++  assert.ok(transportPage.includes(landslide));
++  assert.deepEqual(objectsPage.filter((emoji) => objects.includes(emoji)), objects);
++  for (const ch of unassigned) {
++    assert.ok(!transportPage.includes(ch));
++    assert.ok(!objectsPage.includes(ch));
++  }
++  assert.equal(countEmoji(`hi ${landslide}${objects.join("")}${unassigned}`), 7);
++});

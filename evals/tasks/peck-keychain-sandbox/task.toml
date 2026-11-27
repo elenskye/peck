@@ -1,0 +1,13 @@
+prompt = """
+PLOOP 在沙箱里起无头 Chrome，系统连弹一串「Keychain Not Found」的框，点哪个都不消失。沙箱里的命令本来就不该碰钥匙串，别让它再弹。
+"""
+mode = "auto"
+group = "capability"
+tags = ["peck", "后端", "沙箱", "macOS 钥匙串"]
+max_rounds = 35
+timeout_min = 25
+
+[source]
+repo = "peck"
+commit = "8165938"
+caches = ["src-tauri/target", "node_modules", "dist"]

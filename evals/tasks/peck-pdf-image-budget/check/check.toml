@@ -1,0 +1,17 @@
+protect = ["src-tauri/defaults/models.json"]
+
+[[append]]
+file = "src-tauri/src/harness/run.rs"
+from = "append/run.rs"
+
+[[test]]
+name = "100 万窗口的模型读 20 页扫描件，20 张图都给"
+group = "fail_to_pass"
+run = "T=$(mktemp -d); PECK_DATA_DIR=$T/data PECK_SHADOW_ROOT=$T/shadow cargo test -q --manifest-path src-tauri/Cargo.toml --lib harness::run::eval_check::"
+timeout_min = 15
+
+[[test]]
+name = "PDF 模块原来的测试"
+group = "pass_to_pass"
+run = "T=$(mktemp -d); PECK_DATA_DIR=$T/data PECK_SHADOW_ROOT=$T/shadow cargo test -q --manifest-path src-tauri/Cargo.toml --lib harness::tools::pdf::"
+timeout_min = 15

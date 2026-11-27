@@ -1,0 +1,35 @@
+diff --git a/src-tauri/src/youzi/assistants/janitor/agent.rs b/src-tauri/src/youzi/assistants/janitor/agent.rs
+index 9f30c31..c07ed11 100644
+--- a/src-tauri/src/youzi/assistants/janitor/agent.rs
++++ b/src-tauri/src/youzi/assistants/janitor/agent.rs
+@@ -1134,7 +1134,7 @@ fn shell(command: &str, home: &Path, cmd: &Cmd) -> (&'static str, Option<i32>, O
+     use std::io::Read;
+     use std::os::unix::process::CommandExt;
+     let child = std::process::Command::new("/bin/zsh")
+-        .args(["-lic", command])
++        .args(super::readonly::quiet_shell_args(command))
+         .current_dir(home)
+         .env("TERM", "dumb")
+         .stdin(std::process::Stdio::null())
+diff --git a/src-tauri/src/youzi/assistants/janitor/readonly.rs b/src-tauri/src/youzi/assistants/janitor/readonly.rs
+index 7b33ac5..54c0dd0 100644
+--- a/src-tauri/src/youzi/assistants/janitor/readonly.rs
++++ b/src-tauri/src/youzi/assistants/janitor/readonly.rs
+@@ -126,9 +126,16 @@ pub fn check(cmd: &str) -> Result<Vec<String>, String> {
+ }
+ 
+ /// Runs a checked command in my login shell from `home`: its output (stdout and stderr, capped) and how it ended.
++/// 像终端里一样先读启动文件（PATH、环境变量照样有），但它们打印的东西都扔掉，只留命令自己的输出：
++/// 不用 `-li`，自己按登录、交互 shell 的顺序 source 一遍，输出进 /dev/null，再跑命令。
++pub(crate) fn quiet_shell_args(cmd: &str) -> [String; 4] {
++    const PRELUDE: &str = r#"{ for f in .zprofile .zshrc .zlogin; do [ -r "${ZDOTDIR:-$HOME}/$f" ] && . "${ZDOTDIR:-$HOME}/$f"; done; } >/dev/null 2>&1 </dev/null; eval "$1""#;
++    ["-c".into(), PRELUDE.into(), "zsh".into(), cmd.into()]
++}
++
+ pub fn run(cmd: &str, home: &Path) -> String {
+     let child = Command::new("/bin/zsh")
+-        .args(["-lic", cmd])
++        .args(quiet_shell_args(cmd))
+         .current_dir(home)
+         .env("TERM", "dumb")
+         .env("NO_COLOR", "1")

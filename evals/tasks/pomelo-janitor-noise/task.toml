@@ -1,0 +1,13 @@
+prompt = """
+DevJanitor 自己跑的只读命令和我点「执行」跑的命令，输出里混着终端启动时打印的东西（比如 .zshrc 里的 java -version），只要命令自己的输出。
+"""
+mode = "auto"
+group = "regression"
+tags = ["pomelo", "rust", "子进程", "shell 启动文件"]
+max_rounds = 35
+timeout_min = 30
+
+[source]
+repo = "pomelo"
+commit = "696cafc"
+caches = ["src-tauri/target", "node_modules"]

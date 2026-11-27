@@ -1,0 +1,70 @@
+diff --git a/HANDOFF.md b/HANDOFF.md
+index e93d68e..0eefe43 100644
+--- a/HANDOFF.md
++++ b/HANDOFF.md
+@@ -1,6 +1,8 @@
+ # 当前交接
+ 
+-更新：2026-11-23。**v1.1.1 做完了，已装进 /Applications**。这是逐步优化 Peck Loop 的第一轮。规则在 [CLAUDE.md](./CLAUDE.md)，设计在 [docs/architecture.md「PLOOP」「联网搜索」](./docs/architecture.md)，定位和不做的在 [docs/roadmap.md](./docs/roadmap.md)。没有在做的版本。
++更新：2026-11-27。**1.1.2 工作区已修复旧设置迁移**。升级时保留当前选中的 API 模型作为 PLOOP 主角色，把旧委派、审查模型补到 worker、auditor，并在开放任务入口前写回数据库。旧设置夹具和 `pnpm check` 已通过，原生升级待验。
++
++下文的安装和真跑记录对应 v1.1.1。规则在 [CLAUDE.md](./CLAUDE.md)，设计在 [docs/architecture.md「PLOOP」「联网搜索」](./docs/architecture.md)，定位见 [docs/roadmap.md](./docs/roadmap.md)。
+ 
+ ## 这一版做了什么（1.1.1）
+ 
+diff --git a/src/lib/settings.ts b/src/lib/settings.ts
+index f2dae3e..d180577 100644
+--- a/src/lib/settings.ts
++++ b/src/lib/settings.ts
+@@ -94,20 +94,28 @@ export async function loadSettings(): Promise<AppSettings> {
+       return fresh;
+     }
+     // 旧版本存的 `mode`、`who`（v0.8 以前的「谁来干」）、`presets`、`preset`（v1.1.1 去掉的预设）、`subRounds` 不要了：读的时候丢掉。
+-    // 接力（`relay`）、API 单干（v1.1.2 去掉）换成 PLOOP：实施的 / 单干的那个当主角色；委派、审查的模型挪给 worker、auditor。
+-    type Old = { mode?: unknown; who?: unknown; presets?: unknown; preset?: unknown; subRounds?: unknown; relay?: { build?: string }; review?: string; delegate?: string; ploop?: { main?: string; build?: string } };
+-    const { mode: _mode, who: _who, presets: _presets, preset: _preset, subRounds: _sub, relay, review, delegate, ...saved } = JSON.parse(raw) as Partial<AppSettings> & Old;
++    // 接力、API 单干换成 PLOOP。当前选中的 API 模型优先作为主角色，委派、审查挪给 worker、auditor。
++    type Old = Omit<Partial<AppSettings>, "ploop"> & {
++      mode?: unknown; who?: unknown; presets?: unknown; preset?: unknown; subRounds?: unknown;
++      relay?: { build?: string; review?: string };
++      ploop?: { main?: string; build?: string; review?: string };
++      review?: string;
++      delegate?: string;
++    };
++    const { mode, who, presets, preset, subRounds, relay, review, delegate, ploop: oldPloop, ...saved } = JSON.parse(raw) as Old;
+     const api = (id?: string) => (id?.startsWith("api:") ? id : undefined);
+-    const oldPloop = (saved.ploop ?? {}) as { main?: string; build?: string };
+     const single = api(saved.pick);
+-    const main = api(oldPloop.main) ?? api(oldPloop.build) ?? api(relay?.build) ?? single ?? api(saved.picks?.api);
++    const pick = saved.pick === "relay" || single ? "ploop" : saved.pick ?? "";
++    const main = single ?? api(oldPloop?.main) ?? api(oldPloop?.build) ?? api(relay?.build) ?? api(saved.picks?.api);
+     const subagents: AppSettings["subagents"] = { ...saved.subagents };
+-    if (!saved.subagents && api(delegate)) subagents.worker = { model: delegate };
+-    if (!saved.subagents && api(review)) subagents.auditor = { model: review };
++    const worker = api(delegate);
++    const auditor = api(oldPloop?.review) ?? api(relay?.review) ?? api(review);
++    if (worker && subagents.worker?.model === undefined) subagents.worker = { ...subagents.worker, model: worker };
++    if (auditor && subagents.auditor?.model === undefined) subagents.auditor = { ...subagents.auditor, model: auditor };
+     const settings: AppSettings = {
+       ...DEFAULT_SETTINGS,
+       ...saved,
+-      pick: saved.pick === "relay" || single ? "ploop" : saved.pick ?? "",
++      pick,
+       ploop: { main },
+       subagents,
+       quotaWarn: saved.quotaWarn === null ? null : typeof saved.quotaWarn === "number" ? Math.min(100, Math.max(50, saved.quotaWarn)) : 85,
+@@ -121,8 +129,12 @@ export async function loadSettings(): Promise<AppSettings> {
+       // 头一回用这一版：以前做完的都当看过了。
+       seenSince: saved.seenSince ?? Date.now(),
+     };
+-    // 这条线马上记下来，不然每次打开都往后挪，两次打开之间做完的就算看过了。
+-    if (saved.seenSince === undefined) void saveSettings(settings).catch(() => {});
++    const migrated = pick !== (saved.pick ?? "") || [
++      mode, who, presets, preset, subRounds, relay, review, delegate,
++      oldPloop?.build, oldPloop?.review, saved.picks?.api, saved.picks?.relay,
++    ].some((value) => value !== undefined);
++    // 开放任务入口前写回迁移结果，后端发任务时直接从数据库读子代理设置。
++    if (migrated || saved.seenSince === undefined) await saveSettings(settings).catch(() => {});
+     return settings;
+   } catch {
+     return { ...DEFAULT_SETTINGS, seenSince: Date.now() };

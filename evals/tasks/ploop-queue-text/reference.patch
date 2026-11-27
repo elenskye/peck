@@ -1,0 +1,21 @@
+diff --git a/src/text.ts b/src/text.ts
+index 9eefc93..989b1ae 100644
+--- a/src/text.ts
++++ b/src/text.ts
+@@ -1,11 +1,12 @@
+-/** 截到最多 `max` 个字，截了就在末尾加「…」。 */
++/** 截到最多 `max` 个字（按字算，emoji 不会截成半个），截了就在末尾加「…」。 */
+ export function truncate(s: string, max: number): string {
+-  return s.length <= max ? s : `${s.slice(0, max)}…`;
++  const chars = Array.from(s);
++  return chars.length <= max ? s : `${chars.slice(0, max).join("")}…`;
+ }
+ 
+-/** 搜索用的写法：去掉前后空白、转小写。 */
++/** 搜索用的写法：全角转半角（NFKC）、去掉前后空白、转小写。 */
+ export function normalize(s: string): string {
+-  return s.trim().toLowerCase();
++  return s.normalize("NFKC").trim().toLowerCase();
+ }
+ 
+ /** 连着的空白换成一个空格。 */

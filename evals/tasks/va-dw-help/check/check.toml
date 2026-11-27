@@ -1,0 +1,14 @@
+# 不挡 package.json / package-lock.json：Atelier 的 CLAUDE.md 要求改 bench/ 也升仓库版本号，两处一起改。
+# 原来的测试文件在 files/bench/test/ 里各放一份原样的，判分前拷回去（模型改了、加了测试都不影响）。
+
+[[test]]
+name = "dw <命令> --help / -h / dw help <命令> 只给这一条"
+group = "fail_to_pass"
+run = "node --test bench/test/eval_check.test.js"
+timeout_min = 3
+
+[[test]]
+name = "原来的测试"
+group = "pass_to_pass"
+run = "node --test bench/test/scheme.test.js"
+timeout_min = 8

@@ -1,0 +1,47 @@
+diff --git a/bench/bin/dw.js b/bench/bin/dw.js
+index caec7da..78ec181 100755
+--- a/bench/bin/dw.js
++++ b/bench/bin/dw.js
+@@ -123,15 +123,40 @@ function parseArgs(argv) {
+   return { positional, flags };
+ }
+ 
++const HELP_FLAGS = ['--help', '-h'];
++
++/** One command's part of HELP: its lines and what is indented under them, the notes of its group (`  （…）`), the --json line. */
++function helpFor(sub) {
++  const lines = [];
++  for (const group of HELP.split('\n\n')) {
++    let take = false;
++    const mine = [];
++    for (const line of group.split('\n')) {
++      if (line.startsWith('  dw ')) take = line.startsWith(`  dw ${sub} `) || line.trimEnd() === `  dw ${sub}`;
++      else if (line.startsWith('  （')) {
++        if (mine.length) mine.push(line);
++        continue;
++      } else if (!line.startsWith('   ')) take = false;
++      if (take) mine.push(line);
++    }
++    lines.push(...mine);
++  }
++  return `dw ${sub}（全部命令：dw help）\n\n${lines.join('\n')}\n\n  加 --json 输出机器读的结果。`;
++}
++
+ async function main() {
+-  const [sub, ...rest] = process.argv.slice(2);
+-  if (!sub || sub === 'help' || sub === '--help' || sub === '-h') return console.log(HELP);
++  const argv = process.argv.slice(2);
++  const helpOf = argv[0] === 'help' ? argv[1] : argv.slice(1).some((a) => HELP_FLAGS.includes(a)) ? argv[0] : null;
++  const sub = helpOf || argv[0];
++  if (!sub || HELP_FLAGS.includes(sub) || sub === 'help') return console.log(HELP);
+   const run = COMMANDS[sub];
+   if (!run) {
+     console.error(`没有这个命令：${sub}\n\n${HELP}`);
+     process.exitCode = 1;
+     return;
+   }
++  if (helpOf) return console.log(helpFor(sub));
++  const rest = argv.slice(1);
+   const { positional, flags } = parseArgs(rest);
+   try {
+     await run(positional, flags);

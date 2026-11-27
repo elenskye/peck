@@ -6,6 +6,7 @@ PLOOP 的回归评测：固定的、带坑的编程题，一条命令跑完一�
 
 ```bash
 pnpm eval run evals/suites/<组>.json [--keys <Key 目录>] [--no-build] [--keep]
+pnpm eval list
 pnpm eval check [<题> …]
 pnpm eval report evals/suites/<组>.json [--out evals/reports/<版本>-<名字>] [--baseline <旧报告.json>]
 node --test evals/test/*.test.ts
@@ -64,9 +65,9 @@ caches = ["src-tauri/target", "node_modules"]
 `check/check.toml`（命令在工作区根目录 `sh -c` 跑，退出码 0 算过）：
 
 ```toml
-protect = ["src-tauri/Cargo.lock"]   # 改了就不过（glob；HANDOFF.md 别放：Git Plan 会让模型更新它）
+protect = ["src-tauri/defaults/models.json"]   # 改了就不过（glob）。别挡 HANDOFF.md（Git Plan 会让模型更新它）、版本号和锁文件（照仓库规矩升版本要改它们），也别挡原来的测试文件：模型加测试是好事，原样的一份放进 files/ 同样的位置，判分前盖回去
 
-[[append]]                          # Rust 的隐藏测试：写成 #[cfg(test)] mod eval_check { use super::*; … }
+[[append]]                          # Rust 的隐藏测试：写成 #[cfg(test)] mod eval_check { use super::*; … }；只放 fail_to_pass 的（pass_to_pass 在接上之前跑）
 file = "src-tauri/src/harness/compact.rs"
 from = "append/compact.rs"
 
@@ -94,7 +95,7 @@ TOML 只认这几种写法：注释、`[表]`、`[[表数组]]`、字符串（�
 
 臂（`arms/<名>.json`）：`ui` 原样存进 Peck 的界面设置（`ploop.main` 是主角色 `api:<供应商>/<模型>`，`efforts`、`subagents`、`maxRounds` 照设置 → AGENTS 的格式）；`script` 有就用假模型照剧本答（每一步都要带 `usage`，不然 Peck 停下）、不花钱；`peck` 可选，写了提交号就只在那个提交上跑。
 
-组（`suites/<名>.json`）：`name`、`tasks`（题号，或 `all`（不含 holdout）、`group:<组>`、`tag:<标签>`）、`arms`（第一个是对比的基准）、`attempts`（至少 3）、`concurrency`、`budgetUsd`（站主批的总预算，真跑必填）、`noise`（可选：两个同配置的臂，测噪声底）。
+组（`suites/<名>.json`）：`name`、`tasks`（题号，或 `all`（不含 holdout 和标了 `sample` 的样题）、`group:<组>`、`tag:<标签>`）、`arms`（第一个是对比的基准）、`attempts`（至少 3）、`concurrency`、`budgetUsd`（站主批的总预算，真跑必填）、`noise`（可选：两个同配置的臂，测噪声底）。
 
 ## 跑一组对比
 

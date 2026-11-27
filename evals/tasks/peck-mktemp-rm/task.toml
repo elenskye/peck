@@ -1,0 +1,13 @@
+prompt = """
+Grok 跑全量测试先 `T=$(mktemp -d)`，最后 `rm -rf "$T"`，删它自己建的临时目录也被当高危来问我，无人值守就卡在那。这种别问了；不过 `rm -rf "$T"/*`（T 万一是空的就成了删根目录下的东西）、T 中途被改成别的，还是要问。
+"""
+mode = "auto"
+group = "regression"
+tags = ["peck", "后端", "高危规则", "shell 解析"]
+max_rounds = 30
+timeout_min = 20
+
+[source]
+repo = "peck"
+commit = "426bc94"
+caches = ["src-tauri/target", "node_modules", "dist"]

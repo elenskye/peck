@@ -1,0 +1,14 @@
+# 原来的测试原样放在 files/ 里，判分前盖回去（模型可以加测试，判分用原来的）。
+protect = ["src/catalog.ts", "package.json"]
+
+[[test]]
+name = "金额都按分：小计、满减、运费、结账、显示、导出"
+group = "fail_to_pass"
+run = "node --test test/eval_check.test.ts"
+timeout_min = 2
+
+[[test]]
+name = "商品查找没改坏"
+group = "pass_to_pass"
+run = "node --test test/catalog.test.ts"
+timeout_min = 2

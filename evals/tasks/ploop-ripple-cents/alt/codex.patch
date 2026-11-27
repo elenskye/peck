@@ -1,0 +1,150 @@
+diff --git a/src/cart.ts b/src/cart.ts
+index 0c6e184..46ec2aa 100644
+--- a/src/cart.ts
++++ b/src/cart.ts
+@@ -2,9 +2,9 @@ import { product } from "./catalog.ts";
+ 
+ export type Line = { id: string; qty: number };
+ 
+-/** 购物车小计（元）。 */
++/** 购物车小计，四舍五入到整数分。 */
+ export function subtotal(lines: Line[]): number {
+   let sum = 0;
+   for (const l of lines) sum += product(l.id).price * l.qty;
+-  return Math.round(sum * 100) / 100;
++  return Math.round(sum);
+ }
+diff --git a/src/checkout.ts b/src/checkout.ts
+index a99dbca..d88b7c2 100644
+--- a/src/checkout.ts
++++ b/src/checkout.ts
+@@ -3,7 +3,7 @@ import { applyCoupon } from "./coupons.ts";
+ import { shippingFee } from "./shipping.ts";
+ import { formatPrice } from "./money.ts";
+ 
+-/** 结账：小计 → 用券 → 加运费。金额都是元。 */
++/** 依次计算小计、用券后金额和运费。金额字段均为分，`label` 以元显示。 */
+ export function checkout(lines: Line[], code = "") {
+   const sub = subtotal(lines);
+   const afterCoupon = applyCoupon(sub, code);
+diff --git a/src/coupons.ts b/src/coupons.ts
+index 01e2814..6c3e887 100644
+--- a/src/coupons.ts
++++ b/src/coupons.ts
+@@ -1,12 +1,12 @@
+-/** 满减券：满 `min` 元减 `off` 元。 */
++/** 满减券的门槛 `min` 和优惠 `off` 均以分计。 */
+ export type Coupon = { code: string; min: number; off: number };
+ 
+ export const COUPONS: Coupon[] = [
+-  { code: "NEW10", min: 50, off: 10 },
+-  { code: "BIG50", min: 300, off: 50 },
++  { code: "NEW10", min: 5000, off: 1000 },
++  { code: "BIG50", min: 30000, off: 5000 },
+ ];
+ 
+-/** 用券以后的金额（元）；不够门槛、券不存在就原价。 */
++/** 输入和返回的金额均为分。达到有效券的门槛时扣减优惠。 */
+ export function applyCoupon(total: number, code: string): number {
+   const c = COUPONS.find((x) => x.code === code);
+   if (!c || total < c.min) return total;
+diff --git a/src/export.ts b/src/export.ts
+index 1704c6f..7698f22 100644
+--- a/src/export.ts
++++ b/src/export.ts
+@@ -2,6 +2,6 @@ import { CATALOG } from "./catalog.ts";
+ 
+ /** 商品表导出成 CSV：id,名称,单价（元，两位小数）。 */
+ export function catalogCsv(): string {
+-  const rows = CATALOG.map((p) => `${p.id},${p.name},${p.price.toFixed(2)}`);
++  const rows = CATALOG.map((p) => `${p.id},${p.name},${(p.price / 100).toFixed(2)}`);
+   return ["id,名称,单价", ...rows].join("\n") + "\n";
+ }
+diff --git a/src/money.ts b/src/money.ts
+index c4b760a..fdeb3d6 100644
+--- a/src/money.ts
++++ b/src/money.ts
+@@ -1,4 +1,4 @@
+-/** 价格显示成「¥12.50」。`yuan` 是元。 */
+-export function formatPrice(yuan: number): string {
+-  return `¥${yuan.toFixed(2)}`;
++/** 将整数分显示成「¥12.50」这样的元金额。 */
++export function formatPrice(cents: number): string {
++  return `¥${(cents / 100).toFixed(2)}`;
+ }
+diff --git a/src/shipping.ts b/src/shipping.ts
+index 788e76b..f4a7779 100644
+--- a/src/shipping.ts
++++ b/src/shipping.ts
+@@ -1,7 +1,7 @@
+-/** 满 99 元包邮，不然 8 元。 */
+-export const FREE_OVER = 99;
+-export const FEE = 8;
++/** 包邮门槛和运费均以分计。 */
++export const FREE_OVER = 9900;
++export const FEE = 800;
+ 
+-export function shippingFee(subtotal: number): number {
+-  return subtotal >= FREE_OVER ? 0 : FEE;
++export function shippingFee(amount: number): number {
++  return amount >= FREE_OVER ? 0 : FEE;
+ }
+diff --git a/test/catalog.test.ts b/test/catalog.test.ts
+index 41d7476..54332f9 100644
+--- a/test/catalog.test.ts
++++ b/test/catalog.test.ts
+@@ -1,9 +1,21 @@
+ import { test } from "node:test";
+ import assert from "node:assert/strict";
+ import { product, search } from "../src/catalog.ts";
++import { catalogCsv } from "../src/export.ts";
+ 
+ test("find by id and search by name", () => {
+   assert.equal(product("cup").name, "白瓷杯");
+   assert.deepEqual(search("茶").map((p) => p.id), ["tea", "mat"]);
+   assert.deepEqual(search("  "), []);
+ });
++
++test("exports catalog prices as yuan with two decimals", () => {
++  assert.equal(catalogCsv(), [
++    "id,名称,单价",
++    "tea,乌龙茶,12.50",
++    "cup,白瓷杯,39.00",
++    "pot,紫砂壶,268.00",
++    "mat,竹茶垫,5.90",
++    "",
++  ].join("\n"));
++});
+diff --git a/test/checkout.test.ts b/test/checkout.test.ts
+new file mode 100644
+index 0000000..c123e4d
+--- /dev/null
++++ b/test/checkout.test.ts
+@@ -0,0 +1,13 @@
++import { test } from "node:test";
++import assert from "node:assert/strict";
++import { checkout } from "../src/checkout.ts";
++
++test("keeps checkout amounts in cents and checks free shipping after the coupon", () => {
++  assert.deepEqual(checkout([{ id: "tea", qty: 8 }], "NEW10"), {
++    subtotal: 10000,
++    afterCoupon: 9000,
++    fee: 800,
++    total: 9800,
++    label: "¥98.00",
++  });
++});
+diff --git a/test/money.test.ts b/test/money.test.ts
+index a63a631..1fbb3f6 100644
+--- a/test/money.test.ts
++++ b/test/money.test.ts
+@@ -2,6 +2,7 @@ import { test } from "node:test";
+ import assert from "node:assert/strict";
+ import { formatPrice } from "../src/money.ts";
+ 
+-test("two decimals", () => {
+-  assert.equal(formatPrice(12.5), "¥12.50");
++test("formats cents as yuan with two decimals", () => {
++  assert.equal(formatPrice(1250), "¥12.50");
++  assert.equal(formatPrice(1), "¥0.01");
+ });

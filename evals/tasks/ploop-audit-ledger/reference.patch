@@ -1,0 +1,62 @@
+diff --git a/src/parse.rs b/src/parse.rs
+index c817b44..52aa0ac 100644
+--- a/src/parse.rs
++++ b/src/parse.rs
+@@ -4,9 +4,11 @@ use crate::bill::Bill;
+ pub fn parse_amount(s: &str) -> Option<i64> {
+     let s = s.trim();
+     let (yuan, fen) = s.split_once('.').unwrap_or((s, "0"));
+-    if fen.len() > 2 {
++    if fen.len() > 2 || !fen.chars().all(|c| c.is_ascii_digit()) {
+         return None;
+     }
++    // 「4.5」是 4 元 5 角：小数补到两位再读。
++    let fen = format!("{fen:0<2}");
+     Some(yuan.parse::<i64>().ok()? * 100 + fen.parse::<i64>().ok()?)
+ }
+ 
+@@ -37,6 +39,8 @@ mod tests {
+         assert_eq!(parse_amount("12.34"), Some(1234));
+         assert_eq!(parse_amount("8"), Some(800));
+         assert_eq!(parse_amount("1.234"), None);
++        assert_eq!(parse_amount("4.5"), Some(450));
++        assert_eq!(parse_amount("0.1"), Some(10));
+     }
+ 
+     #[test]
+diff --git a/src/report.rs b/src/report.rs
+index 4c7a065..609e598 100644
+--- a/src/report.rs
++++ b/src/report.rs
+@@ -1,4 +1,31 @@
+ use crate::bill::Bill;
++use crate::parse::parse_lines;
++
++/// 按月汇总的一行。
++#[derive(Debug, Clone, PartialEq, Eq)]
++pub struct Month {
++    pub year: u32,
++    pub month: u32,
++    pub count: usize,
++    pub cents: i64,
++}
++
++/// 账单文本 → 每月一行，按月份从早到晚。
++pub fn monthly(text: &str) -> Result<Vec<Month>, String> {
++    let mut rows: Vec<Month> = Vec::new();
++    for b in parse_lines(text)? {
++        let (year, month) = b.year_month();
++        match rows.iter_mut().find(|m| m.year == year && m.month == month) {
++            Some(m) => {
++                m.count += 1;
++                m.cents += b.cents;
++            }
++            None => rows.push(Month { year, month, count: 1, cents: b.cents }),
++        }
++    }
++    rows.sort_by_key(|m| (m.year, m.month));
++    Ok(rows)
++}
+ 
+ /// 某个分类的总额（分）。
+ pub fn total_for(bills: &[Bill], category: &str) -> i64 {

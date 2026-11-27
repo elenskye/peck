@@ -1,0 +1,117 @@
+diff --git a/src-tauri/src/youzi/assistants/janitor/agent.rs b/src-tauri/src/youzi/assistants/janitor/agent.rs
+index 9f30c31..72471e5 100644
+--- a/src-tauri/src/youzi/assistants/janitor/agent.rs
++++ b/src-tauri/src/youzi/assistants/janitor/agent.rs
+@@ -1134,7 +1134,7 @@ fn shell(command: &str, home: &Path, cmd: &Cmd) -> (&'static str, Option<i32>, O
+     use std::io::Read;
+     use std::os::unix::process::CommandExt;
+     let child = std::process::Command::new("/bin/zsh")
+-        .args(["-lic", command])
++        .args(["-lic", &super::readonly::marked(command)])
+         .current_dir(home)
+         .env("TERM", "dumb")
+         .stdin(std::process::Stdio::null())
+@@ -1153,13 +1153,14 @@ fn shell(command: &str, home: &Path, cmd: &Cmd) -> (&'static str, Option<i32>, O
+     for mut pipe in [child.stdout.take().map(|p| Box::new(p) as Box<dyn Read + Send>), child.stderr.take().map(|p| Box::new(p) as Box<dyn Read + Send>)].into_iter().flatten() {
+         let out = cmd.output.clone();
+         readers.push(std::thread::spawn(move || {
+-            let mut buf = [0u8; 4096];
++            let (mut buf, mut startup) = ([0u8; 4096], super::readonly::Startup::default());
+             while let Ok(n) = pipe.read(&mut buf) {
+                 if n == 0 {
+                     break;
+                 }
+-                push_output(&out, &String::from_utf8_lossy(&buf[..n]));
++                push_output(&out, &String::from_utf8_lossy(&startup.feed(&buf[..n])));
+             }
++            push_output(&out, &String::from_utf8_lossy(&startup.finish()));
+         }));
+     }
+     let status = child.wait();
+diff --git a/src-tauri/src/youzi/assistants/janitor/readonly.rs b/src-tauri/src/youzi/assistants/janitor/readonly.rs
+index 7b33ac5..072c2cd 100644
+--- a/src-tauri/src/youzi/assistants/janitor/readonly.rs
++++ b/src-tauri/src/youzi/assistants/janitor/readonly.rs
+@@ -2,7 +2,8 @@
+ //! fixed list of programs and, for the ones that can also change things, only the subcommands and flags that
+ //! look. One plain command: no pipes, redirects, `;` `&`, `$`, backticks, parentheses, braces, `!` or `\`
+ //! (zsh runs it as written, so nothing else can sneak in). Anything else is a 跑命令 card for me to click.
+-//! Real Mac: my login shell from home (60 s, then stopped; output capped); the fake Mac doesn't run it.
++//! Real Mac: my login shell from home (60 s, then stopped; output capped); the fake Mac doesn't run it. What
++//! my startup files print (`.zshrc` running `java -version`…) is dropped: `marked` + `Startup`.
+ 
+ use std::io::Read;
+ use std::os::unix::process::CommandExt;
+@@ -125,10 +126,43 @@ pub fn check(cmd: &str) -> Result<Vec<String>, String> {
+     }
+ }
+ 
++const MARK: &[u8] = b"\x1e\x1e";
++
++/// What zsh runs for `cmd`: a mark on both streams first, so the startup files' output can be told apart.
++pub fn marked(cmd: &str) -> String {
++    format!("printf '\\036\\036'; printf '\\036\\036' >&2; {cmd}")
++}
++
++/// One output stream of a `marked` command without what came before the mark; a stream that ends without one
++/// (the shell gave up before the command) passes whole.
++#[derive(Default)]
++pub struct Startup {
++    seen: bool,
++    held: Vec<u8>,
++}
++
++impl Startup {
++    pub fn feed(&mut self, chunk: &[u8]) -> Vec<u8> {
++        if self.seen {
++            return chunk.to_vec();
++        }
++        self.held.extend_from_slice(chunk);
++        let Some(i) = self.held.windows(MARK.len()).position(|w| w == MARK) else { return Vec::new() };
++        self.seen = true;
++        let rest = self.held.split_off(i + MARK.len());
++        self.held.clear();
++        rest
++    }
++
++    pub fn finish(self) -> Vec<u8> {
++        if self.seen { Vec::new() } else { self.held }
++    }
++}
++
+ /// Runs a checked command in my login shell from `home`: its output (stdout and stderr, capped) and how it ended.
+ pub fn run(cmd: &str, home: &Path) -> String {
+     let child = Command::new("/bin/zsh")
+-        .args(["-lic", cmd])
++        .args(["-lic", &marked(cmd)])
+         .current_dir(home)
+         .env("TERM", "dumb")
+         .env("NO_COLOR", "1")
+@@ -148,17 +182,21 @@ pub fn run(cmd: &str, home: &Path) -> String {
+     for mut pipe in [child.stdout.take().map(|p| Box::new(p) as Box<dyn Read + Send>), child.stderr.take().map(|p| Box::new(p) as Box<dyn Read + Send>)].into_iter().flatten() {
+         let out = out.clone();
+         readers.push(std::thread::spawn(move || {
+-            let mut buf = [0u8; 8192];
+-            while let Ok(n) = pipe.read(&mut buf) {
+-                if n == 0 {
+-                    break;
+-                }
++            let (mut buf, mut startup) = ([0u8; 8192], Startup::default());
++            let keep = |b: &[u8]| {
+                 if let Ok(mut o) = out.lock() {
+                     if o.len() < MAX_OUT * 4 {
+-                        o.extend_from_slice(&buf[..n]);
++                        o.extend_from_slice(b);
+                     }
+                 }
++            };
++            while let Ok(n) = pipe.read(&mut buf) {
++                if n == 0 {
++                    break;
++                }
++                keep(&startup.feed(&buf[..n]));
+             }
++            keep(&startup.finish());
+         }));
+     }
+     let start = Instant::now();

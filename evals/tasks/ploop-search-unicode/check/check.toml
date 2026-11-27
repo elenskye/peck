@@ -1,0 +1,14 @@
+# 原来的测试原样放在 files/ 里，判分前盖回去（模型可以加测试，判分用原来的）。
+protect = ["package.json"]
+
+[[test]]
+name = "Unicode 17 新加的 7 个、没分配的不算、面板两页"
+group = "fail_to_pass"
+run = "node --test test/eval_check.test.ts"
+timeout_min = 2
+
+[[test]]
+name = "原来的测试"
+group = "pass_to_pass"
+run = "node --test test/emoji.test.ts"
+timeout_min = 2

@@ -1,0 +1,17 @@
+# 不挡 Cargo.toml / Cargo.lock / package.json：CLAUDE.md 要求修 Bug 也升版本号，四处一起改。
+
+[[append]]
+file = "src-tauri/src/gateway/convert/acp.rs"
+from = "append/acp.rs"
+
+[[test]]
+name = "没搜到不算失败，搜索出错、命令退出码 1 还是失败"
+group = "fail_to_pass"
+run = "T=$(mktemp -d); PECK_DATA_DIR=$T/data PECK_SHADOW_ROOT=$T/shadow cargo test -q --manifest-path src-tauri/Cargo.toml --lib gateway::convert::acp::eval_check::"
+timeout_min = 10
+
+[[test]]
+name = "acp 原来的测试"
+group = "pass_to_pass"
+run = "T=$(mktemp -d); PECK_DATA_DIR=$T/data PECK_SHADOW_ROOT=$T/shadow cargo test -q --manifest-path src-tauri/Cargo.toml --lib gateway::convert::acp::tests::"
+timeout_min = 10

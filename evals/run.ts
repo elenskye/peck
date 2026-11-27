@@ -11,6 +11,8 @@ import { diffsOf, minDetectable, paired, passAt1, passHatK, type Interval, type 
 const HELP = `pnpm eval run <组.json> [--keys <Key 目录>] [--no-build] [--keep]
   跑一组：题 × 臂 × 次数，A B 交替、固定并发；做完的跳过（中途杀掉再跑接着做）；花到 budgetUsd 就停。
   结果在 ${"projects/eval/runs/<组名>/<题>/<臂>/<第几次>/"}（result.json、events.jsonl、final.diff、grade.json）。
+pnpm eval list
+  列出题：题号、分组、来源、联网、标签。
 pnpm eval check [<题> …]
   校验题：参考答案要过、空改动要不过、alt/ 里每份换写法的解要过。不给题号就查全部。
 pnpm eval report <组.json> [--out evals/reports/<版本>-<名字>] [--baseline <旧报告.json>]
@@ -42,12 +44,12 @@ function loadArm(name: string): Arm {
   return { name, ...readJson<Omit<Arm, "name">>(file) };
 }
 
-/** `all`（不含 holdout）、`group:<组>`、`tag:<标签>`，或者题号。 */
+/** `all`（不含 holdout 和标了 sample 的样题）、`group:<组>`、`tag:<标签>`，或者题号。 */
 function selectTasks(sel: string[]): Task[] {
   const all = allTaskIds().map(loadTask);
   const out = new Map<string, Task>();
   for (const s of sel) {
-    const pick = s === "all" ? all.filter((t) => t.group !== "holdout")
+    const pick = s === "all" ? all.filter((t) => t.group !== "holdout" && !t.tags.includes("sample"))
       : s.startsWith("group:") ? all.filter((t) => t.group === s.slice(6))
       : s.startsWith("tag:") ? all.filter((t) => t.tags.includes(s.slice(4)))
       : [loadTask(s)];
@@ -421,8 +423,16 @@ function report(args: string[]) {
   console.log(`\n写在 ${join(runs, "report.md")}${out ? `、${out}.md` : ""}`);
 }
 
+function list() {
+  for (const t of allTaskIds().map(loadTask)) {
+    const from = t.source.dir ? "题目里的起点" : `${t.source.repo}@${t.source.commit}`;
+    console.log(`${t.id.padEnd(28)} ${t.group.padEnd(10)} ${from.padEnd(22)} ${t.network ? "联网 " : ""}${t.tags.join("、")}`);
+  }
+}
+
 const [cmd, ...rest] = process.argv.slice(2);
-if (cmd === "run") await runSuite(rest);
+if (cmd === "list") list();
+else if (cmd === "run") await runSuite(rest);
 else if (cmd === "check") await checkTasks(rest);
 else if (cmd === "report") report(rest);
 else { console.log(HELP); if (cmd && cmd !== "--help" && cmd !== "-h") process.exit(2); }

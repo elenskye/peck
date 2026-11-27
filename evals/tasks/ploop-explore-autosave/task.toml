@@ -1,0 +1,11 @@
+prompt = """
+设置里把自动保存改成 30 秒，重开 App 以后还是每 5 秒存一次（设置页上显示的倒是 30）。查一下哪里的问题，修好。
+"""
+mode = "auto"
+group = "capability"
+tags = ["ploop", "先查再改", "根因不在表面"]
+max_rounds = 40
+timeout_min = 25
+
+[source]
+dir = "repo"

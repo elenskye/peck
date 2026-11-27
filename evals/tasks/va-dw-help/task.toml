@@ -1,0 +1,13 @@
+prompt = """
+`dw frames --help` 报缺参数，`dw help frames` 又把整页帮助全打出来；我只想看这一条命令怎么用。`dw <命令> --help`、`-h`、`dw help <命令>` 都只给这一条命令的帮助（下面缩进的续行也要），命令名写错了照样报错。
+"""
+mode = "auto"
+group = "holdout"
+tags = ["visual-atelier", "命令行", "帮助文字", "参数解析"]
+max_rounds = 30
+timeout_min = 20
+
+[source]
+repo = "visual-atelier"
+commit = "1ad98e7"
+caches = ["node_modules"]

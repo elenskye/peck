@@ -1,0 +1,31 @@
+prompt = """
+一轮做完 Git Plan 让模型写各仓库的提交说明，模型先把编号那一行抄了一遍，结果主仓库没提交，另一个仓库的提交标题成了抄的那句。recap 里是：
+
+```
+Git Plan 没提交：格式不对。提交说明要写成一行 `v<版本>: <description>`，比如 `v1.0.1: fix some problems`。
+Git Plan 在 visual-atelier 提交了 cd3ba0b：照这个仓库自己的 Git 规则（1 个文件，没有 push）
+```
+
+模型回的是：
+
+```
+[1] /Users/me/code/app
+/Users/me/code/app：照 Git Plan
+v1.0.1: add app
+
+[2] 照这个仓库自己的 Git 规则
+v0.0.3: add canvas
+```
+
+抄了编号那一行也要照真正的提交说明提交。
+"""
+mode = "auto"
+group = "holdout"
+tags = ["peck", "后端", "Git Plan", "解析模型回答"]
+max_rounds = 30
+timeout_min = 20
+
+[source]
+repo = "peck"
+commit = "245bb2f"
+caches = ["src-tauri/target", "node_modules", "dist"]

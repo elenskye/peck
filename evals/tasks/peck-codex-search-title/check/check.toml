@@ -1,0 +1,17 @@
+# 不挡 Cargo.toml / Cargo.lock / package.json：CLAUDE.md 要求修 Bug 也升版本号，四处一起改。
+
+[[append]]
+file = "src-tauri/src/gateway/convert/codex.rs"
+from = "append/codex.rs"
+
+[[test]]
+name = "搜网页、读网页、在网页里找的标题写出搜了什么"
+group = "fail_to_pass"
+run = "T=$(mktemp -d); PECK_DATA_DIR=$T/data PECK_SHADOW_ROOT=$T/shadow cargo test -q --manifest-path src-tauri/Cargo.toml --lib gateway::convert::codex::eval_check::"
+timeout_min = 10
+
+[[test]]
+name = "codex 原来的测试"
+group = "pass_to_pass"
+run = "T=$(mktemp -d); PECK_DATA_DIR=$T/data PECK_SHADOW_ROOT=$T/shadow cargo test -q --manifest-path src-tauri/Cargo.toml --lib gateway::convert::codex::tests::"
+timeout_min = 10

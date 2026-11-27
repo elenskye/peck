@@ -1,0 +1,48 @@
+diff --git a/src/text.ts b/src/text.ts
+index 9eefc93..68ecd16 100644
+--- a/src/text.ts
++++ b/src/text.ts
+@@ -1,11 +1,18 @@
+-/** 截到最多 `max` 个字，截了就在末尾加「…」。 */
++const graphemes = new Intl.Segmenter(undefined, { granularity: "grapheme" });
++
++/** 按字素簇截到最多 `max` 个字，截了就在末尾加「…」。 */
+ export function truncate(s: string, max: number): string {
+-  return s.length <= max ? s : `${s.slice(0, max)}…`;
++  let count = 0;
++  for (const { index } of graphemes.segment(s)) {
++    if (count >= max) return `${s.slice(0, index)}…`;
++    count++;
++  }
++  return s;
+ }
+ 
+-/** 搜索用的写法：去掉前后空白、转小写。 */
++/** 搜索用的写法：统一全半角、去掉前后空白、转小写。 */
+ export function normalize(s: string): string {
+-  return s.trim().toLowerCase();
++  return s.normalize("NFKC").trim().toLowerCase();
+ }
+ 
+ /** 连着的空白换成一个空格。 */
+diff --git a/test/text.test.ts b/test/text.test.ts
+index dcf192b..9e124d2 100644
+--- a/test/text.test.ts
++++ b/test/text.test.ts
+@@ -15,3 +15,16 @@ test("titles and search", () => {
+   assert.deepEqual(searchCards([card], "bio").map((c) => c.id), ["1"]);
+   assert.deepEqual(searchCards([card], "  "), []);
+ });
++
++test("titles keep emoji intact at the truncation boundary", () => {
++  const card = { id: "1", front: "12345678901👩🏽‍💻", back: "", tags: [] };
++  assert.equal(titleOf(card), "12345678901👩🏽‍💻");
++  assert.equal(titleOf({ ...card, front: `${card.front}a` }), "12345678901👩🏽‍💻…");
++});
++
++test("search matches fullwidth and halfwidth text in either direction", () => {
++  const card = { id: "1", front: "abc", back: "123", tags: ["Ｚ－９"] };
++  assert.deepEqual(searchCards([card], "　ＡＢＣ　"), [card]);
++  assert.deepEqual(searchCards([card], "１２３"), [card]);
++  assert.deepEqual(searchCards([card], "z-9"), [card]);
++});

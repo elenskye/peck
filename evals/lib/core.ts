@@ -184,7 +184,7 @@ function runTest(t: Test, ws: string): Promise<TestResult> {
 
 /**
  * 判分：先记下最终的 diff（对比 `base`；Git Plan 中途提交的也算）、查 `.git` 和不该改的文件，
- * 再放进隐藏测试（`check/files/` 拷进去、`append` 接到文件末尾），跑 check.toml 里的命令。
+ * 再放进隐藏测试：`check/files/` 拷进去，跑 pass_to_pass；`append` 接到文件末尾，跑 fail_to_pass。
  */
 export async function grade(task: Task, ws: string, base: string, diffFile?: string): Promise<Grade> {
   const head = git(ws, ["rev-parse", "HEAD"], true);
@@ -204,9 +204,12 @@ export async function grade(task: Task, ws: string, base: string, diffFile?: str
   const protectedChanged = changed.filter((f) => task.check.protect.some((p) => globMatch(p, f)));
   const files = join(task.dir, "check", "files");
   if (existsSync(files)) cpSync(files, ws, { recursive: true });
+  // pass_to_pass 先跑、再接 append：接到源文件末尾的测试会调还没写出来的函数，编译不过会连累原来的测试。
+  const results = new Map<Test, TestResult>();
+  for (const t of task.check.tests.filter((x) => x.group === "pass_to_pass")) results.set(t, await runTest(t, ws));
   for (const a of task.check.append) appendFileSync(join(ws, a.file), "\n" + readFileSync(join(task.dir, "check", a.from), "utf8"));
-  const tests: TestResult[] = [];
-  for (const t of task.check.tests) tests.push(await runTest(t, ws));
+  for (const t of task.check.tests.filter((x) => x.group === "fail_to_pass")) results.set(t, await runTest(t, ws));
+  const tests = task.check.tests.map((t) => results.get(t)!);
   const okCount = tests.filter((t) => t.ok).length;
   const infra = tests.find((t) => t.timedOut) ? `判分命令超时：${tests.find((t) => t.timedOut)!.name}` : undefined;
   return {

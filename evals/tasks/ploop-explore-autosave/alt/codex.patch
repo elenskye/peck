@@ -1,0 +1,45 @@
+diff --git a/src/storage/format.ts b/src/storage/format.ts
+index c4cc63d..2cfd931 100644
+--- a/src/storage/format.ts
++++ b/src/storage/format.ts
+@@ -4,7 +4,7 @@ export function camelToSnake(key: string): string {
+ }
+ 
+ export function snakeToCamel(key: string): string {
+-  return key.replace(/_([a-z])/, (_, c: string) => c.toUpperCase());
++  return key.replace(/_([a-z])/g, (_, c: string) => c.toUpperCase());
+ }
+ 
+ export function toDisk(values: Record<string, unknown>): Record<string, unknown> {
+diff --git a/test/editor.test.ts b/test/editor.test.ts
+index 1f04b7f..9d9ac8e 100644
+--- a/test/editor.test.ts
++++ b/test/editor.test.ts
+@@ -1,9 +1,27 @@
+ import { test } from "node:test";
+ import assert from "node:assert/strict";
++import { openApp } from "../src/app.ts";
+ import { Buffer } from "../src/editor/buffer.ts";
+ import { searchNotes } from "../src/search/index.ts";
++import { SettingsStore } from "../src/settings/store.ts";
+ import { SyncQueue } from "../src/sync/queue.ts";
+ 
++test("reopening the app uses the saved autosave interval", () => {
++  const settings = new SettingsStore();
++  settings.set("autoSaveSeconds", 30);
++
++  const intervals: number[] = [];
++  const app = openApp(settings.dump(), "draft", () => {}, {
++    every(ms) {
++      intervals.push(ms);
++      return () => {};
++    },
++  });
++
++  assert.deepEqual(intervals, [30_000]);
++  app.stop();
++});
++
+ test("undo and dirty", () => {
+   const b = new Buffer("a", 2);
+   b.edit("ab"); b.edit("abc"); b.edit("abcd");

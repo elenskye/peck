@@ -1,0 +1,55 @@
+diff --git a/src-tauri/src/gateway/convert/acp.rs b/src-tauri/src/gateway/convert/acp.rs
+index 8043507..42c0738 100644
+--- a/src-tauri/src/gateway/convert/acp.rs
++++ b/src-tauri/src/gateway/convert/acp.rs
+@@ -259,7 +259,15 @@ impl AcpConverter {
+             .filter(|c| c["type"] == "diff")
+             .map(|c| file_diff(&self.rel(c["path"].as_str().unwrap_or("")), c["oldText"].as_str(), c["newText"].as_str().unwrap_or("")))
+             .collect();
+-        let status = if status == ToolStatus::Ok && exit_code.is_some_and(|c| c != 0) { ToolStatus::Failed } else { status };
++        // Grok 的 GrepSearch 退出码 1、匹配数 0 表示搜完了但没找到。
++        let no_matches = raw_output["type"] == "GrepSearch"
++            && exit_code == Some(1)
++            && raw_output["match_count"].as_u64() == Some(0);
++        let status = if status == ToolStatus::Ok && exit_code.is_some_and(|c| c != 0) && !no_matches {
++            ToolStatus::Failed
++        } else {
++            status
++        };
+         out.push(EventBody::ToolCallCompleted {
+             call_id: id.into(),
+             status,
+@@ -616,6 +624,33 @@ mod tests {
+         assert!(!bodies.iter().any(|b| matches!(b, EventBody::Raw { .. })));
+     }
+ 
++    #[test]
++    fn grok_grep_no_matches_completes_successfully() {
++        for (status, tool, code, count, expected) in [
++            ("completed", "GrepSearch", 1, Some(0), ToolStatus::Ok),
++            ("failed", "GrepSearch", 1, Some(0), ToolStatus::Failed),
++            ("completed", "GrepSearch", 2, Some(0), ToolStatus::Failed),
++            ("completed", "GrepSearch", 1, None, ToolStatus::Failed),
++            ("completed", "Bash", 1, None, ToolStatus::Failed),
++        ] {
++            let mut c = AcpConverter::new("grok", None);
++            let events = c.convert(&json!({
++                "jsonrpc": "2.0",
++                "method": "session/update",
++                "params": { "sessionId": "test", "update": {
++                    "sessionUpdate": "tool_call_update",
++                    "toolCallId": "call-1",
++                    "status": status,
++                    "rawOutput": { "type": tool, "exit_code": code, "match_count": count },
++                } },
++            }));
++            let Some(EventBody::ToolCallCompleted { status: actual, exit_code, .. }) = events.last() else {
++                panic!("{events:?}");
++            };
++            assert_eq!((*actual, *exit_code), (expected, Some(code)), "{tool}: {status}, exit {code}, matches {count:?}");
++        }
++    }
++
+     #[test]
+     fn mcp_tools_called_through_use_tool_show_their_real_name() {
+         let c = AcpConverter::new("grok", None);
