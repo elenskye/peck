@@ -1,0 +1,17 @@
+# 不挡版本号文件：Pomelo 的规矩修 Bug 也升版本号。
+
+[[append]]
+file = "src-tauri/src/youzi/assistants/janitor/backup/rclone.rs"
+from = "append/rclone.rs"
+
+[[test]]
+name = "对 PikPak 的每条 rclone 命令都不用全角替身（: ? * 这些原样）"
+group = "fail_to_pass"
+run = "cargo test -q --manifest-path src-tauri/Cargo.toml --lib youzi::assistants::janitor::backup::rclone::eval_check::"
+timeout_min = 15
+
+[[test]]
+name = "备份原来的测试（沙箱里真跑 rclone）"
+group = "pass_to_pass"
+run = "cargo test -q --manifest-path src-tauri/Cargo.toml --lib youzi::assistants::janitor::backup::tests::"
+timeout_min = 15

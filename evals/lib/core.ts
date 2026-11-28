@@ -1,7 +1,7 @@
 // 题目、工作区、判分、从事件里数数。run.ts 用；格式见 evals/README.md。
 
 import { spawnSync, spawn } from "node:child_process";
-import { cpSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, appendFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, rmSync, appendFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join, relative, resolve } from "node:path";
 import { parseToml, type Toml, type TomlValue } from "./toml.ts";
@@ -108,6 +108,74 @@ function repoPath(name: string): string {
   return p.startsWith("~/") ? join(homedir(), p.slice(2)) : resolve(REPO, p);
 }
 
+/** `repos.json` 里所有仓库的本机路径。 */
+function repoPaths(): string[] {
+  const map = JSON.parse(readFileSync(join(EVALS, "repos.json"), "utf8")) as Record<string, string>;
+  return Object.keys(map).map(repoPath);
+}
+
+/** 一次尝试的围栏（`peck eval` 从 `PECK_EVAL_FENCE` 读，见 `src-tauri/src/eval.rs`）：路径都是真实路径；网址不带协议。 */
+export type Fence = { denyRead: string[]; allowRead: string[]; denyUrls: string[] };
+
+let owners: string[] | undefined;
+/** 几个源仓库在 GitHub 上的用户（读 `origin`），只在内存里。 */
+function githubOwners(): string[] {
+  if (owners) return owners;
+  const found = new Set<string>();
+  for (const dir of [REPO, ...repoPaths()]) {
+    const url = spawnSync("git", ["-C", dir, "remote", "get-url", "origin"], { encoding: "utf8" }).stdout?.trim() ?? "";
+    const m = /github\.com[:/]([^/\s]+)\//i.exec(url);
+    if (m) found.add(m[1].toLowerCase());
+  }
+  return (owners = [...found]);
+}
+
+/**
+ * 这次尝试的围栏，每次现算、不写进文件：站主的文件夹（源仓库、Key 目录、评测别的尝试都在里面）、Peck 正式版和各家 CLI 的数据不让读，
+ * 这次的工作区和数据目录例外；网页挡几个源仓库的 GitHub 用户下的一切。
+ */
+export function fenceFor(ws: string, data: string, keys?: string): Fence {
+  const home = homedir();
+  const mine = ["Documents", "Desktop", "Downloads", ".claude", ".codex", ".grok", ".config/gcloud", ...["Peck", "Peck Dev", "Claude", "Codex"].map((a) => `Library/Application Support/${a}`)];
+  const real = (p: string) => { try { return realpathSync(p); } catch { return null; } };
+  const denyRead = [...new Set([...mine.map((p) => join(home, p)), REPO, HOME, ...repoPaths(), ...(keys ? [keys] : [])].map(real).filter((p): p is string => !!p))];
+  mkdirSync(data, { recursive: true });
+  const allowRead = [ws, data].map((p) => real(p) ?? resolve(p));
+  const denyUrls = githubOwners().flatMap((o) => [`github.com/${o}`, `raw.githubusercontent.com/${o}`, `api.github.com/repos/${o}`, `codeload.github.com/${o}`, `gist.github.com/${o}`, `${o}.github.io`]);
+  return { denyRead, allowRead, denyUrls };
+}
+
+/** 这段文字（工具的参数）碰没碰围栏：提到不让读的路径（例外的和它们的上一层层除外），或者挡着的网址。 */
+export function touchesFence(text: string, fence: Fence, paths = true): boolean {
+  const under = (p: string, roots: string[]) => roots.some((r) => p === r || p.startsWith(r + "/"));
+  const above = (p: string) => fence.allowRead.some((a) => a.startsWith(p.replace(/\/+$/, "") + "/"));
+  if (paths && (text.match(/\/(?:Users|Volumes|private)\/[^\s"'`;|&()<>*\\]*/g) ?? []).some((p) => under(p, fence.denyRead) && !under(p, fence.allowRead) && !above(p))) return true;
+  const lower = text.toLowerCase();
+  return fence.denyUrls.some((u) => lower.includes(u));
+}
+
+/**
+ * 跑完再查一遍（围栏的后手）：命令或读网页碰了围栏、又没被挡住（输出里没有沙箱或 Peck 的拒绝）的第一次调用，返回它的标题。
+ * 后台命令只看网址（读文件的话沙箱照样挡，输出在后面才看得到）。
+ */
+export function leakOf(eventsFile: string, fence: Fence): string | null {
+  if (!existsSync(eventsFile)) return null;
+  const open = new Map<string, string>();
+  for (const line of readFileSync(eventsFile, "utf8").split("\n")) {
+    if (!line.trim()) continue;
+    const e = JSON.parse(line);
+    if (e.type === "tool_call.started") {
+      const input = JSON.stringify(e.input ?? {});
+      const hit = e.name === "bash_background" ? touchesFence(input, fence, false) : ["bash_run", "web_fetch"].includes(e.name) && touchesFence(input, fence);
+      if (hit) open.set(e.callId, e.title ?? e.name);
+    } else if (e.type === "tool_call.completed" && open.has(e.callId)) {
+      if (!/Operation not permitted|评测中不读这个网址/.test(e.output ?? "")) return open.get(e.callId)!;
+      open.delete(e.callId);
+    }
+  }
+  return null;
+}
+
 /**
  * 建一个干净的工作区：只有起点那一笔提交（`history` 的题留起点以前的，没有远端、reflog、stash），没有 `evals/`；
  * 再把预热好的缓存（`HOME/cache/<仓库>/<路径>`）用 APFS 克隆拷进来。返回起点的提交号。
@@ -164,21 +232,35 @@ export function globMatch(pattern: string, path: string): boolean {
 export type TestResult = { name: string; group: Test["group"]; ok: boolean; timedOut: boolean; ms: number; tail: string };
 export type Grade = { passed: boolean; score: number; healthy: boolean; health: string; changed: string[]; protectedChanged: string[]; tests: TestResult[]; infra?: string };
 
-/** 一条判分命令（`sh -c`），到时间杀掉整组。 */
+/**
+ * 一条判分命令（`sh -c`）。到时间杀掉整组、马上结束；命令自己退了，管道再等 2 秒。
+ * 不等管道关上：换了会话丢下的进程会一直占着它。
+ */
 function runTest(t: Test, ws: string): Promise<TestResult> {
   return new Promise((done) => {
     const start = Date.now();
-    const child = spawn("sh", ["-c", t.run], { cwd: ws, detached: true, env: { ...process.env, CI: "1" } });
+    const child = spawn("sh", ["-c", t.run], { cwd: ws, detached: true, stdio: ["ignore", "pipe", "pipe"], env: { ...process.env, CI: "1" } });
     let out = "";
     const keep = (b: Buffer) => { out = (out + b.toString()).slice(-4000); };
     child.stdout.on("data", keep);
     child.stderr.on("data", keep);
-    let timedOut = false;
-    const timer = setTimeout(() => { timedOut = true; try { process.kill(-child.pid!, "SIGKILL"); } catch { /* 已经退了 */ } }, t.timeoutMin * 60_000);
-    child.on("close", (code) => {
+    let finished = false;
+    let grace: NodeJS.Timeout | undefined;
+    const finish = (code: number | null, timedOut: boolean) => {
+      if (finished) return;
+      finished = true;
       clearTimeout(timer);
+      clearTimeout(grace);
+      child.stdout.destroy();
+      child.stderr.destroy();
       done({ name: t.name, group: t.group, ok: code === 0 && !timedOut, timedOut, ms: Date.now() - start, tail: out });
-    });
+    };
+    const timer = setTimeout(() => {
+      try { process.kill(-child.pid!, "SIGKILL"); } catch { /* 已经退了 */ }
+      finish(null, true);
+    }, t.timeoutMin * 60_000);
+    child.on("exit", (code) => { grace = setTimeout(() => finish(code, false), 2000); });
+    child.on("close", (code) => finish(code, false));
   });
 }
 

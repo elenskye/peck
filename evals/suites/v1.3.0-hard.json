@@ -1,0 +1,24 @@
+{
+  "name": "v1.3.0-baseline",
+  "tasks": [
+    "peck-cli-leftovers",
+    "web-mdx-source",
+    "pomelo-pikpak-names"
+  ],
+  "arms": [
+    "ploop-flash"
+  ],
+  "attempts": 3,
+  "concurrency": 2,
+  "budgetUsd": 4.7,
+  "budgets": [
+    {
+      "arms": [
+        "ploop-flash",
+        "ploop-flash-aa",
+        "ploop-flash-nosub"
+      ],
+      "usd": 8.5
+    }
+  ]
+}

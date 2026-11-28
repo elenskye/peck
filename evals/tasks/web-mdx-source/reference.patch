@@ -1,0 +1,128 @@
+diff --git a/src/blocks.rs b/src/blocks.rs
+index fa34737..61293b7 100644
+--- a/src/blocks.rs
++++ b/src/blocks.rs
+@@ -189,6 +189,30 @@ pub(crate) fn from_markdown(md: &str) -> Vec<Raw> {
+     out
+ }
+ 
++/// 开头的 YAML 头（`---` … `---` 或 `...`）：交回里面的 `title` 和头后面的正文。没有头就原样交回。
++pub(crate) fn front_matter(md: &str) -> (Option<String>, &str) {
++    let first = md.lines().next().unwrap_or("");
++    if first.trim_end() != "---" {
++        return (None, md);
++    }
++    let mut at = first.len() + 1;
++    let mut title = None;
++    for line in md.get(at..).unwrap_or("").split_inclusive('\n') {
++        at += line.len();
++        let t = line.trim_end();
++        if t == "---" || t == "..." {
++            return (title, md.get(at..).unwrap_or(""));
++        }
++        if let Some(v) = t.strip_prefix("title:") {
++            let v = v.trim().trim_matches(['"', '\'']).trim();
++            if !v.is_empty() {
++                title = Some(v.to_string());
++            }
++        }
++    }
++    (None, md)
++}
++
+ /// 纯文本 → 段（按空行）。
+ pub(crate) fn from_text(text: &str) -> Vec<Raw> {
+     let mut out = Vec::new();
+@@ -531,6 +555,16 @@ mod tests {
+         assert_eq!(strip_inline("``a `tick` b``"), "a `tick` b");
+     }
+ 
++    #[test]
++    fn front_matter_gives_the_title_and_is_not_a_block() {
++        let md = "---\ntitle: 'Quick Start'\nsidebar: learn\n---\n\n<Intro>\n\nWelcome.\n";
++        let (title, body) = front_matter(md);
++        assert_eq!(title.as_deref(), Some("Quick Start"));
++        assert_eq!(body, "\n<Intro>\n\nWelcome.\n");
++        assert_eq!(front_matter("# 没有头\n"), (None, "# 没有头\n"));
++        assert_eq!(front_matter("---\n没有收尾"), (None, "---\n没有收尾"));
++    }
++
+     #[test]
+     fn text_splits_on_blank_lines() {
+         let b = number(from_text("一\n二\n\n\n三  \n"), None);
+diff --git a/src/lib.rs b/src/lib.rs
+index dfacdb4..9138252 100644
+--- a/src/lib.rs
++++ b/src/lib.rs
+@@ -96,14 +96,16 @@ pub fn extract(
+                 needs_js: p.needs_js,
+             }
+         }
+-        // Markdown 原样交回；标题是第一个一级标题
++        // Markdown 原样交回；标题是 YAML 头里的 title，没有就是第一个一级标题；分段跳过 YAML 头
+         Kind::Markdown => {
+-            let raw = blocks::from_markdown(&text);
+-            let title = raw
+-                .iter()
+-                .find(|r| r.kind == BlockKind::Heading && r.level == 1)
+-                .map(|r| r.text.clone());
+-            plain(title, raw, blocks::links_in_markdown(&text, base.as_ref()))
++            let (front_title, body) = blocks::front_matter(&text);
++            let raw = blocks::from_markdown(body);
++            let title = front_title.or_else(|| {
++                raw.iter()
++                    .find(|r| r.kind == BlockKind::Heading && r.level == 1)
++                    .map(|r| r.text.clone())
++            });
++            plain(title, raw, blocks::links_in_markdown(body, base.as_ref()))
+         }
+         Kind::Text | Kind::Json | Kind::Xml => plain(None, blocks::from_text(&text), Vec::new()),
+     })
+diff --git a/src/sniff.rs b/src/sniff.rs
+index a3ed093..8c819ba 100644
+--- a/src/sniff.rs
++++ b/src/sniff.rs
+@@ -55,7 +55,9 @@ pub fn sniff(bytes: &[u8], content_type: Option<&str>, url: &str) -> Result<Kind
+         return Ok(Kind::Json);
+     }
+     // 说是 Markdown 的（扩展名或 Content-Type）：里面夹着 HTML 标签也还是 Markdown（GitHub 的 README 常以 `<div align="center">` 开头）
+-    if ct.contains("markdown") || ext == "md" || ext == "markdown" {
++    // 开头是 YAML 头（`---` … `---`）：文档站的 Markdown / MDX 源文件（react.dev 看到 `Accept: text/markdown` 就回它，
++    // Content-Type 却是 text/plain），里面的代码示例有 `<div>` 也还是 Markdown
++    if ct.contains("markdown") || ext == "md" || ext == "markdown" || front_matter(start) {
+         return Ok(Kind::Markdown);
+     }
+     let looks_html = [
+@@ -232,6 +234,15 @@ fn lower_text(head: &[u8], utf16: bool) -> String {
+     }
+ }
+ 
++/// 开头是 YAML 头：第一行是 `---`，后面几行里有另一行 `---` 或 `...`。
++fn front_matter(start: &str) -> bool {
++    let mut lines = start.lines();
++    lines.next().is_some_and(|l| l.trim_end() == "---")
++        && lines
++            .take(40)
++            .any(|l| matches!(l.trim_end(), "---" | "..."))
++}
++
+ /// 整份看起来像 JSON：首尾是成对的括号。
+ fn looks_json(bytes: &[u8]) -> bool {
+     let trimmed = bytes.trim_ascii();
+@@ -313,6 +324,16 @@ mod tests {
+             Ok(Kind::Markdown),
+             "夹着 HTML 的 README 还是 Markdown"
+         );
++        assert_eq!(
++            sniff(
++                b"---\ntitle: Quick Start\n---\n\n<Intro>\n\nWelcome.\n\n```js\nreturn <div><h1>Hi</h1></div>;\n```\n",
++                Some("text/plain; charset=utf-8"),
++                "https://docs.example.dev/learn"
++            ),
++            Ok(Kind::Markdown),
++            "带 YAML 头的 MDX 源文件"
++        );
++        assert_eq!(sniff(b"---\nnot front matter", None, ""), Ok(Kind::Text));
+         assert_eq!(
+             sniff(b"<!DOCTYPE html><html>", None, "page.md"),
+             Ok(Kind::Html),

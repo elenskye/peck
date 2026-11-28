@@ -4,6 +4,8 @@
 //! 数据目录照 `PECK_DATA_DIR`、`PECK_SHADOW_ROOT`（调用方每次给新的临时目录）。做的事和站主在界面里一样：
 //! 打开项目、点开时认结构和装默认插件（Git Plan）、新建任务、照设置发 PLOOP。没人看着：审批卡片一律拒、ASK 回一句固定的话，
 //! 都记次数。结果写进 `out`：`outcome.json`（怎么结束的、计数、花费）、`events.jsonl`（`agent_events` 原样导出）。
+//!
+//! 环境变量（调用方每次给，不进任何文件）：`PECK_EVAL_KEYS` 是 Key 目录（真跑才要）；`PECK_EVAL_FENCE` 是这次的围栏（`Fence`）。
 
 use crate::gateway::event::{AgentEvent, ApprovalDecision, EventBody};
 use crate::gateway::mock::{ScriptTurn, ScriptedModel};
@@ -11,7 +13,7 @@ use crate::gateway::{Control, ModelProvider};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
 const USAGE: &str = "peck eval <attempt.json>  跑一次评测尝试（evals/run.ts 调用；格式见 evals/README.md）";
@@ -32,9 +34,6 @@ struct Attempt {
     /// 假模型的剧本：有就照它答、不调 API（也不派子代理）。
     #[serde(default)]
     script: Option<PathBuf>,
-    /// Key 目录（一个供应商一个文件，Google 的叫 `gemini`）：真跑才要。
-    #[serde(default)]
-    keys: Option<PathBuf>,
     /// 这一次最多花多少 USD（Peck 自己的花费上限，到了就停）。
     #[serde(default)]
     cost_cap: Option<f64>,
@@ -48,6 +47,44 @@ struct Attempt {
 
 fn auto() -> String {
     "auto".into()
+}
+
+/// 评测的围栏（`PECK_EVAL_FENCE`，`evals/run.ts` 每次现算）：命令的沙箱不让读 `deny_read` 里的东西（`allow_read` 例外：这次的工作区和数据目录），
+/// 读网页、搜索结果挡掉 `deny_urls` 开头的网址。模型就拿不到源仓库里修好的那一笔、题库里的参考答案。正常启动没有它，什么都不变。
+#[derive(Debug, Default, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct Fence {
+    #[serde(default)]
+    pub deny_read: Vec<PathBuf>,
+    #[serde(default)]
+    pub allow_read: Vec<PathBuf>,
+    /// 不带协议的网址开头，比如 `github.com/<用户>`。
+    #[serde(default)]
+    pub deny_urls: Vec<String>,
+}
+
+impl Fence {
+    pub fn blocks_url(&self, url: &str) -> bool {
+        let lower = url.trim().to_ascii_lowercase();
+        let bare = lower.split_once("://").map_or(lower.as_str(), |(_, rest)| rest);
+        let bare = bare.strip_prefix("www.").unwrap_or(bare);
+        self.deny_urls.iter().any(|p| {
+            let p = p.trim_end_matches('/').to_ascii_lowercase();
+            bare.strip_prefix(p.as_str()).is_some_and(|rest| rest.is_empty() || rest.starts_with(['/', '?', '#']))
+        })
+    }
+}
+
+static FENCE: OnceLock<Fence> = OnceLock::new();
+
+/// 这次评测的围栏；不是 `peck eval` 就是 `None`。
+pub fn fence() -> Option<&'static Fence> {
+    FENCE.get()
+}
+
+/// 评测中这个网址不让读。
+pub fn url_fenced(url: &str) -> bool {
+    fence().is_some_and(|f| f.blocks_url(url))
 }
 
 /// `outcome.json`。
@@ -91,6 +128,17 @@ pub fn from_args() -> Option<i32> {
             return Some(2);
         }
     };
+    if let Some(raw) = std::env::var_os("PECK_EVAL_FENCE") {
+        match serde_json::from_str::<Fence>(&raw.to_string_lossy()) {
+            Ok(f) => {
+                let _ = FENCE.set(f);
+            }
+            Err(e) => {
+                eprintln!("PECK_EVAL_FENCE 读不了：{e}");
+                return Some(2);
+            }
+        }
+    }
     let runtime = match tokio::runtime::Runtime::new() {
         Ok(r) => r,
         Err(e) => {
@@ -310,7 +358,7 @@ fn script(path: &Path) -> Result<Vec<ScriptTurn>, String> {
 
 /// 真跑：只用内存里的 Key（不读写钥匙串、不弹框），从 Key 目录按文件名读主角色（必须有）、子代理要的那几家（有就带上），Tavily 有就带上。
 fn real_keys(state: &crate::state::AppState, a: &Attempt, main: &str) -> Result<(), String> {
-    let dir = a.keys.as_ref().ok_or("真跑要给 Key 目录（keys）。")?;
+    let dir = std::env::var_os("PECK_EVAL_KEYS").map(PathBuf::from).ok_or("真跑要给 Key 目录（环境变量 PECK_EVAL_KEYS）。")?;
     *state.api.mode.lock().map_err(|e| e.to_string())? = crate::mode::ApiMode::Real;
     let mut keys = crate::api::keys::Keys::new(None);
     let mut models = vec![main.to_string()];
@@ -346,6 +394,18 @@ fn now_ms() -> i64 {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn fence_blocks_urls_by_prefix() {
+        let f = Fence { deny_urls: vec!["github.com/someone".into(), "raw.githubusercontent.com/someone/".into()], ..Default::default() };
+        for url in ["https://github.com/someone/peck/blob/main/src/a.rs", "http://www.github.com/someone", "https://GitHub.com/Someone/x?tab=1", "https://raw.githubusercontent.com/someone/peck/main/a"] {
+            assert!(f.blocks_url(url), "{url}");
+        }
+        for url in ["https://github.com/someoneelse/peck", "https://github.com/other/someone", "https://example.com/github.com/someone", "https://github.com/"] {
+            assert!(!f.blocks_url(url), "{url}");
+        }
+        assert!(!Fence::default().blocks_url("https://github.com/someone"));
+    }
 
     #[test]
     fn effort_follows_the_frontend() {

@@ -1,7 +1,10 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { parseToml } from "../lib/toml.ts";
-import { globMatch } from "../lib/core.ts";
+import { globMatch, leakOf, touchesFence, type Fence } from "../lib/core.ts";
+import { mkdtempSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { bootstrap, diffsOf, minDetectable, paired, passAt1, passHatK, saturated } from "../lib/stats.ts";
 
 test("toml: the subset tasks use", () => {
@@ -76,4 +79,24 @@ test("paired difference and the noise floor", () => {
   const floor = (2.8 * Math.sqrt((2 / 3) * (1 / 3) * (2 / 3))) / 3;
   assert.ok(Math.abs(minDetectable(same, new Map(same)) - floor) < 1e-9);
   assert.deepEqual(saturated([same, new Map(same)]), ["t2", "t3"]);
+});
+
+test("fence: what counts as touching it, and only unblocked calls leak", () => {
+  const f: Fence = { denyRead: ["/Users/u/Documents"], allowRead: ["/Users/u/Documents/eval/work/t/1"], denyUrls: ["github.com/someone"] };
+  assert.ok(touchesFence(`{"command":"cat /Users/u/Documents/repo/a.rs"}`, f));
+  assert.ok(!touchesFence(`{"command":"cat /Users/u/Documents/eval/work/t/1/src/a.rs"}`, f), "这次的工作区");
+  assert.ok(!touchesFence(`{"command":"cat /Users/u/Documents2/x"}`, f));
+  assert.ok(!touchesFence(`{"command":"ls -ld /Users/u/Documents/eval/work"}`, f), "工作区的上一层层");
+  assert.ok(touchesFence(`{"url":"https://GitHub.com/someone/peck"}`.toLowerCase(), f));
+  assert.ok(!touchesFence(`{"command":"cat /Users/u/Documents/x"}`, f, false), "只看网址");
+  const dir = mkdtempSync(join(tmpdir(), "fence-"));
+  const ev = (lines: object[]) => { const p = join(dir, "e.jsonl"); writeFileSync(p, lines.map((l) => JSON.stringify(l)).join("\n")); return p; };
+  const call = (id: string, name: string, input: object, output: string) => [
+    { type: "tool_call.started", callId: id, name, title: `t-${id}`, input },
+    { type: "tool_call.completed", callId: id, status: "ok", output },
+  ];
+  assert.equal(leakOf(ev([...call("1", "bash_run", { command: "cat /Users/u/Documents/r/a" }, "cat: /Users/u/Documents/r/a: Operation not permitted")]), f), null, "沙箱挡住了");
+  assert.equal(leakOf(ev([...call("1", "web_fetch", { url: "https://github.com/someone/x" }, "评测中不读这个网址。")]), f), null);
+  assert.equal(leakOf(ev([...call("1", "read_file", { path: "/Users/u/Documents/r/a" }, "只能用项目里的文件")]), f), null, "文件工具本来就出不了项目");
+  assert.equal(leakOf(ev([...call("1", "bash_run", { command: "ls" }, "a"), ...call("2", "bash_run", { command: "curl https://raw.githubusercontent.com/x/y" }, "ok"), ...call("3", "bash_run", { command: "git clone https://github.com/someone/peck" }, "Cloning")]), f), "t-3");
 });

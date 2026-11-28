@@ -1,0 +1,926 @@
+diff --git a/HANDOFF.md b/HANDOFF.md
+index 1848186..97b8a67 100644
+--- a/HANDOFF.md
++++ b/HANDOFF.md
+@@ -1,6 +1,13 @@
+ # 当前交接
+ 
+-更新：2026-11-26。**v1.2.0 做完、已提交、已装进 /Applications**（Claude Code 装的；每装一次新包，第一次打开会连弹几个钥匙串框）。没有在做的版本。规则在 [CLAUDE.md](./CLAUDE.md)，设计在 [docs/design.md](./docs/design.md)，实现在 [docs/architecture.md](./docs/architecture.md)，定位和之后要做的在 [docs/roadmap.md](./docs/roadmap.md)。
++更新：2026-11-28。**已安装版 v1.2.1，源码 v1.2.2**。规则在 [CLAUDE.md](./CLAUDE.md)，设计在 [docs/design.md](./docs/design.md)，实现在 [docs/architecture.md](./docs/architecture.md)，定位和之后要做的在 [docs/roadmap.md](./docs/roadmap.md)。
++
++## v1.2.2 · CLI 后台进程回收
++
++- 任务结束时按 macOS 记录的归属回收 CLI 的后台进程，覆盖已换会话、父 shell 已退出、环境变量读不到的进程。
++- `libc` 改为直接依赖，沿用锁文件已选的 0.2.191。
++- Rust 库测试在沙箱外用临时目录的二进制副本跑完，388 过、17 跳过。`pnpm check`、`pnpm build` 通过。用编译后的 Peck 和 Node 模拟 CLI 启动 dev server，外层 shell 先退出，收尾后该服务停止，同目录手动启动的服务仍能访问。
++- 正式 App 装包和真实 CLI 账户验收待做。
+ 
+ ## 这一版（1.2.0）
+ 
+@@ -52,7 +59,6 @@
+ | 问题 | 建议 |
+ | --- | --- |
+ | WebKit 读网页：图片、脚本、样式还能发往解析到本机、内网的域名（只能盲发、读不回）；同一个主机的 DNS 重绑仍能让页面读到本机服务；WebRTC 不受内容规则管 | 根治要给 WebKit 配 Peck 自己的代理、每条连接查解析出来的 IP（roadmap 候选） |
+-| CLI 的后台进程（`pnpm dev &`、无头浏览器）任务结束后不一定停：Claude Code 起的 vite 用 `pkill -f 'vite --port 1430'` 没杀掉（进程名是 `vite.js`） | 提示词里叫它自己停；Peck 不管 CLI 进程以外的 |
+ | CLI 跑在它自己的沙箱里：Codex 的沙箱里 WebKit 起不来，截图、渲染要出沙箱，每次弹卡片 | 让它一个脚本截完 |
+ | Muse、Grok 读不到订阅余量，用完了只能等 429 | 记着 |
+ | 句中 `/` 按标题包含筛：空格后打路径（` /src`）时标题里正好有这几个字会弹，这时 ↵ 是插提示词 | Esc 关掉再 ↵ |
+diff --git a/docs/architecture.md b/docs/architecture.md
+index 22b6499..4331d48 100644
+--- a/docs/architecture.md
++++ b/docs/architecture.md
+@@ -125,6 +125,7 @@ Key 从钥匙串取。Gateway 自己不重发，只在错误上标能不能重
+ - **任务跑着时追加一句**：界面发 `Control::Append`，`gateway_control` 先交给引擎、再往过程里记一条 `user.appended`（任务的事件出口登记在 `runner::sinks`）。Codex、Muse 发 `turn/steer`，Claude Code 往 stdin 写一行 `user`（它在两步之间并进这一回合、只回一个 `result`，或者说完了再开一回合；带 `--replay-user-messages` 按回显核对写进去的都吃进去了才收，不回显的版本 `result` 后 15 秒没动静也收），Peck Loop 攒着、下一次请求带上（「（站主追加）…」）；Grok 的 ACP 一轮里插不了话（`caps.steer` 是假），界面把这句排着，这一轮做完自动当下一句发。
+ - **CLI 不报花费的按价格表估**（`log::estimate_cli_cost`）：事件出口记着这个会话的模型（`session.started`），Muse、Codex 的 `usage.updated` 没有花费时按价格表折成 API 价、标 `estimated`；读旧任务的事件时也照现在的价格表补上。Claude Code、Grok 自己报的不动。
+ - **Muse 的后台命令**（`engines/muse.rs` 的 `Linger`）：Muse 的命令工具等久了会把命令放到后台、回合照常结束，后台命令跑完它自己再开一回合汇报。回合说完时先问一次 `task/list`：有后台命令在跑就写一行「等 Muse 的 N 条后台命令跑完」、不关进程，等到它开下一回合接着收（每 3 秒再问一次；最多等 30 分钟；都跑完 4 秒还没开回合就收）；这时按 STOP 是不等了、照做完收。没有后台命令的任务只多一次本地问询。Claude Code 的后台子代理 v0.9 起就这样等。
++- **CLI 进程回收**见 `process/cli.rs`。每次启动 CLI 都有独立的 macOS 责任进程，留到回收为止。任务结束时先关 stdin，再收掉这次 CLI 启动后留着的后台进程。进程换了会话、父 shell 先退出也能认出来。发信号时核对进程版本，站主和其他任务启动的进程继续运行。
+ - **项目里的 MCP**（`project_mcp.rs`）：CLI 自己读项目的 `.mcp.json`（Codex 不读它，只读 `.codex/config.toml`）。任务开头查一次，配了却没读到的写一行提示（TRUST 卡片问过、或者批过的项目不写）。
+ - **本机 MCP**（`mcp.rs`）：只听 127.0.0.1，每个任务一个随机令牌，只对这一次进程挂上、不改 CLI 的配置。工具：`create_skill`、`restore_snapshot`、定时任务那三个（四家都给；项目里关掉的自带插件的不列、调了也不收）、`load_skill`（读自带插件的 Skill 全文：给了哪个自带插件的工具就能读它的）、`git_commit`（项目里装着 Git Plan、这一段不是只读的才给）、`ask_user`（Grok）。Muse 要那个文件夹在它那里信任过才连，没信任 Peck 在任务开头提示。
+ - **`/compact` 转给 CLI**（`gateway_compact`）：续上这个任务里它的会话（没有就说没什么可压的），落成一次新记录；不带引用、记忆、文件夹说明，Peck 替它跑的 Hook 也不跑。各家怎么发见上表；用量和压缩事件转成 `context.updated`（带 `managedBy`：压缩由这一家自己管）和 `context.compacted`（`engine` 这一步）。不改 CLI 的配置（自动压缩阈值、压缩提示都不碰）。
+diff --git a/docs/roadmap.md b/docs/roadmap.md
+index 5266067..7bc1069 100644
+--- a/docs/roadmap.md
++++ b/docs/roadmap.md
+@@ -2,6 +2,8 @@
+ 
+ ## 现在
+ 
++**v1.2.2 源码**加入 CLI 后台进程回收，覆盖已换会话、父 shell 已退出的进程。
++
+ **v1.2.0**（2026-11-26）：去掉跑完的「下一步」按钮；右栏去掉 PREVIEW（dev server 小片挪到 TERM），加 PROMPT 页签（全局提示词库，schema 12）；输入框打 `/` 插提示词、`{占位}` Tab 跳；`web_fetch` 正文太少时用离屏 WebKit 跑完 JavaScript 再读；全界面对齐。这一版由 Claude Code 接管电脑、用正式版 Peck 让 PLOOP 和四家 CLI 分 Phase 开发，真跑里暴露的 Peck 问题当场修（发任务时崩溃、无人值守卡在卡片上、卡片藏在视线外、CLI 的几处显示和额度、WebKit 的本机拦截），经过见 HANDOFF。
+ 
+ ## 定位
+@@ -28,7 +30,6 @@ Peck 是只为站主、只在站主这台 Mac 上跑的个人 **Harness**：包
+ - **自动审查**：先不做；现在审查是主角色自己派 auditor，或 `/review`。
+ - Peck 接手站主的其他项目。
+ - **WebKit 读网页走 Peck 自己的代理**：每条连接查解析出来的 IP 再连（现在只按网址拦，图片、脚本能发往解析到内网的域名，DNS 重绑挡不住，见 HANDOFF）。
+-- CLI 起的后台进程（dev server、无头浏览器）任务结束时一起收掉。
+ - 多家 CLI 和 Peck Loop 的 Benchmark（Atelier MCP 那一轮没跑满的一起补）。
+ - xAI 直连、GitHub Copilot CLI、Amp、Qwen Code。
+ - 快照回退、定时任务在真 CLI 上各走一遍（现在只有假模型和假 MCP 客户端的测试）。
+diff --git a/package.json b/package.json
+index 62f2f5a..80d69ea 100644
+--- a/package.json
++++ b/package.json
+@@ -1,7 +1,7 @@
+ {
+   "name": "peck",
+   "private": true,
+-  "version": "1.2.1",
++  "version": "1.2.2",
+   "description": "Peck — 只在自己 Mac 上跑的个人 Harness（macOS，Tauri 2）",
+   "type": "module",
+   "scripts": {
+diff --git a/src-tauri/Cargo.lock b/src-tauri/Cargo.lock
+index ba5226c..8cf2340 100644
+--- a/src-tauri/Cargo.lock
++++ b/src-tauri/Cargo.lock
+@@ -2848,7 +2848,7 @@ dependencies = [
+ 
+ [[package]]
+ name = "peck"
+-version = "1.2.1"
++version = "1.2.2"
+ dependencies = [
+  "dom_query",
+  "dom_smoothie",
+@@ -2857,6 +2857,7 @@ dependencies = [
+  "grep-regex",
+  "grep-searcher",
+  "ignore",
++ "libc",
+  "objc2",
+  "objc2-app-kit",
+  "objc2-foundation",
+diff --git a/src-tauri/Cargo.toml b/src-tauri/Cargo.toml
+index 359823c..dcc0fcd 100644
+--- a/src-tauri/Cargo.toml
++++ b/src-tauri/Cargo.toml
+@@ -1,6 +1,6 @@
+ [package]
+ name = "peck"
+-version = "1.2.1"
++version = "1.2.2"
+ description = "Peck — 只在自己 Mac 上用的本地 Coding Agent"
+ authors = ["Peck Team"]
+ edition = "2021"
+@@ -37,6 +37,7 @@ dom_query = { version = "^0.28.0", features = ["markdown"] }
+ encoding_rs = "^0.8.44"
+ 
+ [target.'cfg(target_os = "macos")'.dependencies]
++libc = "^0.2.191"
+ security-framework = "3"
+ objc2 = "^0.6.5"
+ objc2-app-kit = { version = "^0.3.2", default-features = false, features = ["std", "NSApplication", "NSResponder", "NSImage"] }
+diff --git a/src-tauri/src/gateway/engines/claude_code.rs b/src-tauri/src/gateway/engines/claude_code.rs
+index e360723..67c7928 100644
+--- a/src-tauri/src/gateway/engines/claude_code.rs
++++ b/src-tauri/src/gateway/engines/claude_code.rs
+@@ -269,7 +269,7 @@ impl Session {
+                 _ = tick => {}
+                 _ = deadline => {
+                     // 打断后 10 秒还没收尾：发 SIGINT，再结束进程。
+-                    self.pipe.signal("INT").await;
++                    self.pipe.interrupt().await;
+                     self.sink.emit(EventBody::TurnCompleted {
+                         turn_id: self.last_turn.as_ref().map(|t| t.1.clone()).unwrap_or_else(|| "turn-1".into()),
+                         reason: TurnEndReason::Interrupted,
+diff --git a/src-tauri/src/gateway/engines/mod.rs b/src-tauri/src/gateway/engines/mod.rs
+index 2d7bbc0..2198445 100644
+--- a/src-tauri/src/gateway/engines/mod.rs
++++ b/src-tauri/src/gateway/engines/mod.rs
+@@ -6,7 +6,7 @@
+ //! - [`muse::MuseBackend`]：`muse serve`（会话协议 MSP）。
+ //! - [`acp::AcpBackend`]：Grok（`grok agent stdio`，ACP）。
+ //!
+-//! 进程放进自己的进程组、带一次性的记号（`process::Family`）；收尾时先关 stdin、等它退出，再把它生出来的进程一起停掉。
++//! macOS 按每次 CLI 启动的内核归属收进程。收尾时先关 stdin，让 CLI 正常退出。
+ //! 测试用 [`Pipe::script`]：按录下的原始输出回放，碰到「该 Peck 回话」的地方停下等 Peck 回。
+ 
+ pub mod acp;
+@@ -158,12 +158,17 @@ impl Pipe {
+         }
+     }
+ 
+-    /// 给进程组发信号（打断用；没有进程组就什么都不做）。
+-    pub async fn signal(&self, signal: &str) {
++    /// Claude Code 的协议打断无效时，给它的进程组发 SIGINT。
++    pub async fn interrupt(&self) {
+         if let Self::Process(p) = self {
++            #[cfg(target_os = "macos")]
++            if let Some(family) = p.family {
++                let _ = tokio::task::spawn_blocking(move || family.signal(libc::SIGINT, true)).await;
++            }
++            #[cfg(not(target_os = "macos"))]
+             if let Some(pgid) = p.pgid {
+                 let _ = tokio::process::Command::new("/bin/kill")
+-                    .args([format!("-{signal}"), "--".into(), format!("-{pgid}")])
++                    .args(["-INT", "--", &format!("-{pgid}")])
+                     .stdout(std::process::Stdio::null())
+                     .stderr(std::process::Stdio::null())
+                     .status()
+@@ -172,24 +177,32 @@ impl Pipe {
+         }
+     }
+ 
+-    /// 收尾：记下它的进程树，关 stdin，等 `grace`；然后不管它退没退，把它和它生出来的还活着的进程一起停掉（v1.2.1）。
++    /// 关 stdin，等 CLI 及其后台进程收完。CLI 一直没退时再发终止信号。
+     pub async fn stop(self, grace: Duration) {
+         if let Self::Process(mut p) = self {
+-            let family = match p.family.take() {
+-                Some(mut f) => tokio::task::spawn_blocking(move || {
+-                    f.remember();
+-                    f
+-                })
+-                .await
+-                .ok(),
+-                None => None,
+-            };
+             p.stdin = None;
+-            let _ = tokio::time::timeout(grace, p.child.wait()).await;
+-            if let Some(f) = family {
+-                f.stop().await;
++            #[cfg(target_os = "macos")]
++            if let Some(family) = p.family {
++                use crate::process::cli::TERM_GRACE;
++                let mut finished = tokio::time::timeout(grace, p.child.wait()).await.is_ok();
++                if !finished {
++                    let _ = tokio::task::spawn_blocking(move || family.signal(libc::SIGTERM, false)).await;
++                    finished = tokio::time::timeout(TERM_GRACE, p.child.wait()).await.is_ok();
++                    if !finished {
++                        let _ = tokio::task::spawn_blocking(move || family.signal(libc::SIGKILL, false)).await;
++                        finished = tokio::time::timeout(TERM_GRACE, p.child.wait()).await.is_ok();
++                    }
++                }
++                if finished {
++                    p.family = None;
++                }
++            }
++            #[cfg(not(target_os = "macos"))]
++            {
++                let _ = tokio::time::timeout(grace, p.child.wait()).await;
++                crate::process::terminate_process_group(p.pgid.take()).await;
++                let _ = p.child.kill().await;
+             }
+-            let _ = p.child.kill().await;
+         }
+     }
+ 
+@@ -220,43 +233,50 @@ pub struct ProcessPipe {
+     stdin: Option<ChildStdin>,
+     lines: mpsc::UnboundedReceiver<Line>,
+     stderr: Arc<Mutex<VecDeque<String>>>,
++    #[cfg(not(target_os = "macos"))]
+     pgid: Option<u32>,
+-    /// 它和它生出来的进程；`stop` 收过就是 `None`。
+-    family: Option<crate::process::Family>,
++    #[cfg(target_os = "macos")]
++    family: Option<crate::process::cli::Family>,
+ }
+ 
+-/// 没走 `stop` 就被丢掉（跑任务的 future 被 abort）：`kill_on_drop` 只杀 CLI 自己，这里把它生出来的一起杀掉。
++/// 跑任务的 future 被丢掉时，也要触发它的后台进程清理。
+ impl Drop for ProcessPipe {
+     fn drop(&mut self) {
++        #[cfg(target_os = "macos")]
+         if let Some(f) = self.family.take() {
+-            f.kill_now();
++            f.signal(libc::SIGKILL, false);
+         }
++        #[cfg(not(target_os = "macos"))]
++        drop(crate::process::GroupGuard::new(self.pgid.take()));
+     }
+ }
+ 
+ impl ProcessPipe {
+     fn spawn(launch: &Launch) -> Result<Self, GatewayError> {
+-        let token = uuid::Uuid::new_v4().simple().to_string();
+-        let mut cmd = tokio::process::Command::new(&launch.bin);
+-        cmd.args(&launch.args)
+-            .current_dir(&launch.cwd)
+-            .env("PATH", &launch.path)
+-            .envs(launch.env.iter().map(|(k, v)| (k.as_str(), v.as_str())))
+-            .env(crate::process::FAMILY_ENV, &token)
+-            .stdin(std::process::Stdio::piped())
+-            .stdout(std::process::Stdio::piped())
+-            .stderr(std::process::Stdio::piped())
+-            .kill_on_drop(true);
+-        #[cfg(unix)]
+-        cmd.process_group(0);
+         let name = launch
+             .bin
+             .file_name()
+             .map(|n| n.to_string_lossy().into_owned())
+             .unwrap_or_default();
+-        let mut child = cmd
+-            .spawn()
+-            .map_err(|_| GatewayError::new(ErrorKind::Engine, format!("{name} 起不来：看看设置的「CLI 检测」。")))?;
++        let spawn_error = |_| GatewayError::new(ErrorKind::Engine, format!("{name} 起不来：看看设置的「CLI 检测」。"));
++        #[cfg(target_os = "macos")]
++        let (mut child, family) = crate::process::cli::Family::spawn(launch).map_err(spawn_error)?;
++        #[cfg(not(target_os = "macos"))]
++        let mut child = {
++            let mut cmd = tokio::process::Command::new(&launch.bin);
++            cmd.args(&launch.args)
++                .current_dir(&launch.cwd)
++                .env("PATH", &launch.path)
++                .envs(launch.env.iter().map(|(k, v)| (k.as_str(), v.as_str())))
++                .stdin(std::process::Stdio::piped())
++                .stdout(std::process::Stdio::piped())
++                .stderr(std::process::Stdio::piped())
++                .kill_on_drop(true);
++            #[cfg(unix)]
++            cmd.process_group(0);
++            cmd.spawn().map_err(spawn_error)?
++        };
++        #[cfg(not(target_os = "macos"))]
+         let pgid = child.id();
+         let stdin = child.stdin.take();
+         let stdout = child.stdout.take();
+@@ -266,6 +286,10 @@ impl ProcessPipe {
+             tokio::spawn(async move {
+                 let mut reader = BufReader::new(stdout).lines();
+                 while let Ok(Some(line)) = reader.next_line().await {
++                    #[cfg(all(test, target_os = "macos"))]
++                    if line == "running 1 test" {
++                        continue;
++                    }
+                     if line.trim().is_empty() {
+                         continue;
+                     }
+@@ -299,7 +323,9 @@ impl ProcessPipe {
+             stdin,
+             lines,
+             stderr,
+-            family: pgid.map(|pid| crate::process::Family::new(pid, token)),
++            #[cfg(target_os = "macos")]
++            family: Some(family),
++            #[cfg(not(target_os = "macos"))]
+             pgid,
+         })
+     }
+diff --git a/src-tauri/src/lib.rs b/src-tauri/src/lib.rs
+index b6d4e4f..11a8368 100644
+--- a/src-tauri/src/lib.rs
++++ b/src-tauri/src/lib.rs
+@@ -34,6 +34,10 @@ use tauri::Manager;
+ 
+ #[cfg_attr(mobile, tauri::mobile_entry_point)]
+ pub fn run() {
++    #[cfg(target_os = "macos")]
++    if std::env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new(process::cli::SUPERVISOR_ARG)) {
++        process::cli::supervise();
++    }
+     tauri::Builder::default()
+         .plugin(tauri_plugin_notification::init())
+         .manage(tray::TrayState::default())
+diff --git a/src-tauri/src/process.rs b/src-tauri/src/process.rs
+index 3755397..c1857ff 100644
+--- a/src-tauri/src/process.rs
++++ b/src-tauri/src/process.rs
+@@ -1,126 +1,10 @@
+-//! 子进程的停止：任务的停止开关、整个进程组一起停、CLI 和它生出来的进程一起停（[`Family`]）。
+-use std::collections::HashSet;
++//! 子进程的停止开关和进程组清理。
+ use std::process::Stdio;
+-use std::time::Duration;
+ use tokio::process::Command;
+ use tokio::sync::watch;
+ 
+-/// Peck 起 CLI 时带的记号（v1.2.1），值每次随机。CLI 生出来的进程都继承它：换了进程组、换了会话（Claude Code 跑命令用
+-/// `detached`）、父进程先退了也带着。系统自带的程序（`/bin/sleep` 这类）的环境变量读不到，靠进程树和进程组认。
+-pub(crate) const FAMILY_ENV: &str = "PECK_RUN_GROUP";
+-
+-/// 一个 CLI 和它生出来的全部进程（v1.2.1）：任务结束时一起停（CLI 起的 dev server、无头浏览器不留下）。
+-/// 认法：带这次记号的、在 CLI 进程组里的、收尾前记下的进程树里的，再加上它们的子孙和它们所在的整个进程组。
+-pub(crate) struct Family {
+-    leader: u32,
+-    token: String,
+-    /// 收尾前记下的进程树：CLI 退了以后它们挂到 launchd 下面，就认不出父子了。
+-    seen: Vec<u32>,
+-}
+-
+-#[derive(Debug, Clone, Copy)]
+-struct Proc {
+-    pid: u32,
+-    ppid: u32,
+-    pgid: u32,
+-    marked: bool,
+-}
+-
+-/// 现在的全部进程（`ps`；僵尸不算）。带了 `token` 才读环境变量。
+-fn processes(token: Option<&str>) -> Vec<Proc> {
+-    let mut c = std::process::Command::new("/bin/ps");
+-    c.args(["-A", "-ww", "-o", "pid=,ppid=,pgid=,stat=,command="]);
+-    if token.is_some() {
+-        c.arg("-E");
+-    }
+-    let Ok(out) = c.stdin(Stdio::null()).stderr(Stdio::null()).output() else { return vec![] };
+-    let mark = token.map(|t| format!("{FAMILY_ENV}={t}"));
+-    String::from_utf8_lossy(&out.stdout)
+-        .lines()
+-        .filter_map(|line| {
+-            let mut w = line.split_whitespace();
+-            let (pid, ppid, pgid) = (w.next()?.parse().ok()?, w.next()?.parse().ok()?, w.next()?.parse().ok()?);
+-            if w.next()?.starts_with('Z') {
+-                return None;
+-            }
+-            Some(Proc { pid, ppid, pgid, marked: mark.as_deref().is_some_and(|m| line.contains(m)) })
+-        })
+-        .collect()
+-}
+-
+-impl Family {
+-    pub(crate) fn new(leader: u32, token: String) -> Self {
+-        Self { leader, token, seen: vec![] }
+-    }
+-
+-    /// 收尾前（CLI 还活着）记下它的进程树。
+-    pub(crate) fn remember(&mut self) {
+-        let all = processes(None);
+-        let mut tree = HashSet::from([self.leader]);
+-        while let Some(p) = all.iter().find(|p| tree.contains(&p.ppid) && !tree.contains(&p.pid)) {
+-            tree.insert(p.pid);
+-        }
+-        self.seen = tree.into_iter().collect();
+-    }
+-
+-    /// 这一组现在还活着的进程。Peck 自己和它的进程组不算。
+-    fn members(&self) -> Vec<u32> {
+-        let all = processes(Some(&self.token));
+-        let me = std::process::id();
+-        let own_group = all.iter().find(|p| p.pid == me).map(|p| p.pgid);
+-        let ok = |p: &Proc| p.pid > 1 && p.pid != me && p.pgid > 1 && Some(p.pgid) != own_group;
+-        let mut set: HashSet<u32> = all
+-            .iter()
+-            .filter(|p| ok(p) && (p.marked || p.pid == self.leader || p.pgid == self.leader || self.seen.contains(&p.pid)))
+-            .map(|p| p.pid)
+-            .collect();
+-        loop {
+-            let groups: HashSet<u32> = all.iter().filter(|p| set.contains(&p.pid)).map(|p| p.pgid).collect();
+-            let more: Vec<u32> = all.iter().filter(|p| ok(p) && !set.contains(&p.pid) && (set.contains(&p.ppid) || groups.contains(&p.pgid))).map(|p| p.pid).collect();
+-            if more.is_empty() {
+-                break;
+-            }
+-            set.extend(more);
+-        }
+-        set.into_iter().collect()
+-    }
+-
+-    /// 任务结束：先 TERM，等一会儿还在的（连这期间新起的）KILL。
+-    pub(crate) async fn stop(self) {
+-        let family = std::sync::Arc::new(self);
+-        let scan = |f: std::sync::Arc<Family>| async move { tokio::task::spawn_blocking(move || f.members()).await.unwrap_or_default() };
+-        let found = scan(family.clone()).await;
+-        if found.is_empty() {
+-            return;
+-        }
+-        signal("TERM", &found);
+-        for _ in 0..10 {
+-            tokio::time::sleep(Duration::from_millis(150)).await;
+-            if scan(family.clone()).await.is_empty() {
+-                return;
+-            }
+-        }
+-        signal("KILL", &scan(family).await);
+-    }
+-
+-    /// 来不及等（跑任务的 future 被丢掉）：直接 KILL。
+-    pub(crate) fn kill_now(&self) {
+-        signal("KILL", &self.members());
+-    }
+-}
+-
+-fn signal(sig: &str, pids: &[u32]) {
+-    if pids.is_empty() {
+-        return;
+-    }
+-    let _ = std::process::Command::new("/bin/kill")
+-        .arg(format!("-{sig}"))
+-        .args(pids.iter().map(u32::to_string))
+-        .stdin(Stdio::null())
+-        .stdout(Stdio::null())
+-        .stderr(Stdio::null())
+-        .status();
+-}
++#[cfg(target_os = "macos")]
++pub(crate) mod cli;
+ 
+ /// Handle allowing external callers (e.g. `run_cancel`) to abort a running process group.
+ #[derive(Clone)]
+@@ -192,39 +76,3 @@ impl Drop for GroupGuard {
+         }
+     }
+ }
+-
+-#[cfg(test)]
+-mod tests {
+-    use crate::gateway::engines::{Launch, Pipe};
+-    use std::time::Duration;
+-
+-    fn alive(tag: &str) -> bool {
+-        let out = std::process::Command::new("/bin/ps").args(["-A", "-ww", "-o", "stat=,command="]).output().unwrap();
+-        String::from_utf8_lossy(&out.stdout).lines().any(|l| !l.trim_start().starts_with('Z') && l.contains(tag))
+-    }
+-
+-    /// 假 CLI：同组的 `sleep`、`setsid` 出去的 `sleep`（父进程还活着）、有 node 的话再起一个两层 fork 出去的 node（父进程马上退了，只能靠记号认）。
+-    /// 收尾以后都不在了。
+-    #[tokio::test]
+-    async fn a_cli_and_everything_it_started_stop_together() {
+-        let tag = format!("{}", 7000 + std::process::id() % 1000);
+-        let node = std::process::Command::new("/bin/sh").args(["-lc", "command -v node"]).output().ok().map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string()).filter(|n| !n.is_empty());
+-        let detached = node.as_ref().map(|n| format!("'{n}' -e \"require('child_process').spawn(process.execPath, ['-e', 'setTimeout(()=>{{}}, 9{tag}0)'], {{detached: true, stdio: 'ignore'}}).unref()\"; ")).unwrap_or_default();
+-        let script = format!("sleep 1{tag} & /usr/bin/perl -MPOSIX -e 'POSIX::setsid(); exec \"sleep\", \"2{tag}\"' & {detached}echo ready; cat");
+-        let launch = Launch { bin: "/bin/sh".into(), args: vec!["-c".into(), script], cwd: std::env::temp_dir(), env: vec![], path: std::env::var("PATH").unwrap_or_default() };
+-        let mut pipe = Pipe::spawn(&launch).unwrap();
+-        assert!(matches!(pipe.next().await, Some(crate::gateway::engines::Line::Text(t)) if t == "ready"));
+-        tokio::time::sleep(Duration::from_millis(400)).await;
+-        assert!(alive(&format!("sleep 1{tag}")) && alive(&format!("sleep 2{tag}")));
+-        if node.is_some() {
+-            assert!(alive(&format!("9{tag}0")), "两层 fork 出去的 node 应该在跑");
+-        }
+-        pipe.stop(Duration::from_secs(2)).await;
+-        tokio::time::sleep(Duration::from_millis(200)).await;
+-        assert!(!alive(&format!("sleep 1{tag}")), "同组的应该停了");
+-        assert!(!alive(&format!("sleep 2{tag}")), "换了会话的应该停了");
+-        if node.is_some() {
+-            assert!(!alive(&format!("9{tag}0")), "带记号的应该停了");
+-        }
+-    }
+-}
+diff --git a/src-tauri/src/process/cli.rs b/src-tauri/src/process/cli.rs
+new file mode 100644
+index 0000000..7901185
+--- /dev/null
++++ b/src-tauri/src/process/cli.rs
+@@ -0,0 +1,417 @@
++//! macOS 给每个 CLI 单独留一个 Peck 进程作为责任进程。这个归属由内核继承，
++//! 换会话、父 shell 退出、系统程序的环境读不到时仍然有效。
++use crate::gateway::engines::Launch;
++use std::ffi::{CString, OsString};
++use std::io::{self, Read, Write};
++use std::os::fd::{AsRawFd, FromRawFd};
++use std::os::unix::{ffi::OsStrExt, net::UnixStream, process::CommandExt};
++use std::process::Stdio;
++use std::time::{Duration, Instant};
++use tokio::process::{Child, Command};
++
++pub(crate) const SUPERVISOR_ARG: &str = "--peck-cli-supervisor";
++const CONTROL_FD: &str = "PECK_CLI_CONTROL_FD";
++const PROC_PIDUNIQIDENTIFIERINFO: libc::c_int = 17;
++pub(crate) const TERM_GRACE: Duration = Duration::from_millis(1500);
++
++unsafe extern "C" {
++    fn responsibility_spawnattrs_setdisclaim(
++        attr: *mut libc::posix_spawnattr_t,
++        disclaim: libc::c_int,
++    ) -> libc::c_int;
++    fn responsibility_get_uniqueid_responsible_for_pid(pid: libc::pid_t) -> u64;
++    fn proc_signal_with_audittoken(token: *mut [u32; 8], signal: libc::c_int) -> libc::c_int;
++}
++
++// XNU proc_info_private.h: PROC_PIDUNIQIDENTIFIERINFO / proc_uniqidentifierinfo.
++#[repr(C)]
++#[derive(Default)]
++struct Identity {
++    executable_uuid: [u8; 16],
++    unique_id: u64,
++    parent_unique_id: u64,
++    pid_version: u32,
++    original_parent_version: u32,
++    reserved: [u64; 2],
++}
++
++fn identity(pid: libc::pid_t) -> Option<Identity> {
++    let mut info = Identity::default();
++    let len = std::mem::size_of::<Identity>() as libc::c_int;
++    // SAFETY: the buffer matches the Darwin ABI and is writable for len bytes.
++    let read = unsafe {
++        libc::proc_pidinfo(
++            pid,
++            PROC_PIDUNIQIDENTIFIERINFO,
++            0,
++            (&mut info as *mut Identity).cast(),
++            len,
++        )
++    };
++    (read == len && info.unique_id != 0).then_some(info)
++}
++
++#[derive(Clone, Copy)]
++pub(crate) struct Family {
++    supervisor: libc::pid_t,
++    unique_id: u64,
++    cli_group: libc::pid_t,
++}
++
++impl Family {
++    pub(crate) fn spawn(launch: &Launch) -> io::Result<(Child, Self)> {
++        let (mut control, peer) = UnixStream::pair()?;
++        control.set_read_timeout(Some(Duration::from_secs(5)))?;
++        control.set_write_timeout(Some(Duration::from_secs(5)))?;
++        let fd = peer.as_raw_fd();
++        let executable = std::env::current_exe()?;
++        let program = CString::new(executable.as_os_str().as_bytes())?;
++        let mut env = Vec::new();
++        for (key, value) in std::env::vars_os().filter(|(key, _)| key != CONTROL_FD) {
++            let mut entry = key.into_encoded_bytes();
++            entry.push(b'=');
++            entry.extend_from_slice(value.as_bytes());
++            env.push(CString::new(entry)?);
++        }
++        env.push(CString::new(format!("{CONTROL_FD}={fd}"))?);
++        // Store the addresses as integers so the pre_exec closure can be Send + Sync.
++        let mut envp: Vec<_> = env.iter().map(|s| s.as_ptr().expose_provenance()).collect();
++        envp.push(0);
++        let mut cmd = std::process::Command::new(executable);
++        cmd.current_dir(&launch.cwd)
++            .stdin(Stdio::piped())
++            .stdout(Stdio::piped())
++            .stderr(Stdio::piped());
++
++        let mut attr = std::ptr::null_mut();
++        // SAFETY: initialize the attributes before forking and keep them alive until spawn returns.
++        let result = unsafe { libc::posix_spawnattr_init(&mut attr) };
++        if result != 0 {
++            return Err(io::Error::from_raw_os_error(result));
++        }
++        let mut child = unsafe {
++            let result = responsibility_spawnattrs_setdisclaim(&mut attr, 1);
++            let result = if result == 0 {
++                libc::posix_spawnattr_setflags(&mut attr, libc::POSIX_SPAWN_SETEXEC as i16)
++            } else {
++                result
++            };
++            let child = if result == 0 {
++                let attr_address = (&attr as *const libc::posix_spawnattr_t).expose_provenance();
++                cmd.pre_exec(move || {
++                    // The inherited socket and the env backing storage live through SETEXEC.
++                    let _env = &env;
++                    if libc::setsid() == -1 || libc::fcntl(fd, libc::F_SETFD, 0) == -1 {
++                        return Err(io::Error::last_os_error());
++                    }
++                    #[cfg(not(test))]
++                    let argv = [
++                        program.as_ptr(),
++                        c"--peck-cli-supervisor".as_ptr(),
++                        std::ptr::null(),
++                    ];
++                    #[cfg(test)]
++                    let argv = [
++                        program.as_ptr(),
++                        c"--exact".as_ptr(),
++                        c"process::cli::tests::supervisor_entry".as_ptr(),
++                        c"--nocapture".as_ptr(),
++                        c"--quiet".as_ptr(),
++                        std::ptr::null(),
++                    ];
++                    let result = libc::posix_spawn(
++                        std::ptr::null_mut(),
++                        program.as_ptr(),
++                        std::ptr::null(),
++                        std::ptr::with_exposed_provenance(attr_address),
++                        argv.as_ptr().cast(),
++                        envp.as_ptr().cast(),
++                    );
++                    // SETEXEC only returns on failure.
++                    Err(io::Error::from_raw_os_error(result))
++                });
++                Command::from(cmd).spawn()
++            } else {
++                Err(io::Error::from_raw_os_error(result))
++            };
++            libc::posix_spawnattr_destroy(&mut attr);
++            child
++        }?;
++        drop(peer);
++        let mut unique_id = [0; 8];
++        if let Err(error) = control.read_exact(&mut unique_id) {
++            // The supervisor cannot have started the CLI before getting the request.
++            let _ = child.start_kill();
++            return Err(error);
++        }
++        // Give project env to the CLI only, after the Peck supervisor has loaded.
++        serde_json::to_writer(
++            &mut control,
++            &(
++                launch.bin.as_os_str(),
++                &launch.args,
++                &launch.path,
++                &launch.env,
++            ),
++        )?;
++        control.shutdown(std::net::Shutdown::Write)?;
++        let mut cli_group = [0; 4];
++        control.read_exact(&mut cli_group)?;
++        let family = Self {
++            supervisor: child.id().unwrap() as libc::pid_t,
++            unique_id: u64::from_ne_bytes(unique_id),
++            cli_group: libc::pid_t::from_ne_bytes(cli_group),
++        };
++        // The supervisor outlives the CLI while it finishes cleanup.
++        Ok((child, family))
++    }
++
++    /// Signals only live processes attributed to this CLI supervisor by macOS.
++    /// Sending by audit token makes the PID-version check atomic with delivery.
++    pub(crate) fn signal(&self, signal: libc::c_int, group_only: bool) -> bool {
++        let mut members = self.members(group_only);
++        for token in &mut members {
++            // SAFETY: Darwin audit_token_t is eight u32s; this API checks the PID and version.
++            unsafe { proc_signal_with_audittoken(token, signal) };
++        }
++        !members.is_empty()
++    }
++
++    fn members(&self, group_only: bool) -> Vec<[u32; 8]> {
++        // SAFETY: a null buffer queries the current process count.
++        let count = unsafe { libc::proc_listallpids(std::ptr::null_mut(), 0) };
++        let mut pids = vec![0; count.max(0) as usize + 64];
++        // SAFETY: supply a writable pid_t array and its size in bytes.
++        let count = unsafe {
++            libc::proc_listallpids(
++                pids.as_mut_ptr().cast(),
++                std::mem::size_of_val(pids.as_slice()) as i32,
++            )
++        };
++        let mut members = Vec::new();
++        for &pid in pids.iter().take(count.max(0) as usize) {
++            if pid <= 1 || pid == self.supervisor {
++                continue;
++            }
++            let Some(info) = identity(pid) else { continue };
++            // SAFETY: both lookups take a PID and return scalar process metadata.
++            if unsafe { responsibility_get_uniqueid_responsible_for_pid(pid) } != self.unique_id
++                || (group_only && unsafe { libc::getpgid(pid) } != self.cli_group)
++            {
++                continue;
++            }
++            let mut token = [0; 8];
++            token[5] = pid as u32;
++            token[7] = info.pid_version;
++            members.push(token);
++        }
++        members
++    }
++}
++
++/// The supervisor is the same executable as the app, so the task still runs
++/// under Peck's signing identity. It stays alive until even orphaned jobs exit.
++pub(crate) fn supervise() -> ! {
++    std::process::exit(match supervise_cli() {
++        Ok(()) => 0,
++        Err(_) => 1,
++    });
++}
++
++fn supervise_cli() -> io::Result<()> {
++    let pid = std::process::id() as libc::pid_t;
++    let unique_id = identity(pid)
++        .ok_or_else(io::Error::last_os_error)?
++        .unique_id;
++    // SAFETY: the kernel query uses our current PID.
++    if unsafe { responsibility_get_uniqueid_responsible_for_pid(pid) } != unique_id {
++        return Err(io::Error::other(
++            "could not establish CLI process ownership",
++        ));
++    }
++
++    let fd = std::env::var(CONTROL_FD)
++        .ok()
++        .and_then(|s| s.parse::<i32>().ok())
++        .filter(|fd| *fd > 2)
++        .ok_or_else(|| io::Error::other("missing CLI control socket"))?;
++    // SAFETY: Family::spawn passed this owned socket across exec.
++    let mut socket = unsafe { UnixStream::from_raw_fd(fd) };
++    // SAFETY: stop inheriting the supervisor's control socket before spawning the CLI.
++    if unsafe { libc::fcntl(fd, libc::F_SETFD, libc::FD_CLOEXEC) } == -1 {
++        return Err(io::Error::last_os_error());
++    }
++    socket.write_all(&unique_id.to_ne_bytes())?;
++    let mut payload = Vec::new();
++    socket.read_to_end(&mut payload)?;
++    let (bin, args, path, env): (OsString, Vec<String>, String, Vec<(String, String)>) =
++        serde_json::from_slice(&payload)?;
++    let mut cli = std::process::Command::new(bin);
++    cli.args(args)
++        .env("PATH", path)
++        .envs(env)
++        .env_remove(CONTROL_FD)
++        .process_group(0);
++    let mut child = cli.spawn()?;
++    let family = Family {
++        supervisor: pid,
++        unique_id,
++        cli_group: child.id() as libc::pid_t,
++    };
++    // Closing the supervisor's copies lets the app see EOF when the CLI and its jobs exit.
++    // SAFETY: the CLI already has its own copies of these inherited descriptors.
++    unsafe {
++        libc::close(0);
++        libc::close(1);
++        libc::close(2);
++    }
++    let ready = socket.write_all(&family.cli_group.to_ne_bytes());
++    drop(socket);
++    if ready.is_err() {
++        // The app never received the family and cannot clean it up.
++        family.signal(libc::SIGKILL, false);
++    }
++    let _ = child.wait();
++    family.signal(libc::SIGTERM, false);
++    let deadline = Instant::now() + TERM_GRACE;
++    let mut was_empty = false;
++    loop {
++        let now = Instant::now();
++        let running = if now < deadline {
++            !family.members(false).is_empty()
++        } else {
++            family.signal(libc::SIGKILL, false)
++        };
++        // A process may fork and exit between listing PIDs and reading their identities.
++        if (!running && was_empty) || now >= deadline + Duration::from_millis(500) {
++            break;
++        }
++        was_empty = !running;
++        std::thread::sleep(Duration::from_millis(25));
++    }
++    Ok(())
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++    use crate::gateway::engines::{Line, Pipe};
++    use libc::pid_t;
++
++    #[test]
++    fn supervisor_entry() {
++        if std::env::var_os(CONTROL_FD).is_some() {
++            supervise();
++        }
++    }
++
++    // The detached shell exits before the test can ask Peck to stop. Its child
++    // deliberately keeps no pipes or environment so cleanup cannot rely on them.
++    const DETACHED: &str = r#"
++        POSIX::setsid() >= 0 or die $!;
++        defined(my $pid = fork()) or die $!;
++        if ($pid) { print "$pid\n"; exit; }
++        $SIG{TERM} = "IGNORE";
++        %ENV = ();
++        open(STDIN, "</dev/null") or die $!;
++        open(STDOUT, ">/dev/null") or die $!;
++        open(STDERR, ">/dev/null") or die $!;
++        exec "/bin/sleep", "15";
++    "#;
++
++    fn launch(keep_open: bool) -> Launch {
++        let end = if keep_open { "/bin/cat" } else { "exit" };
++        Launch {
++            bin: "/bin/sh".into(),
++            args: vec!["-c".into(), format!(
++                "/bin/sleep 15 </dev/null & echo $!; /usr/bin/perl -MPOSIX -e '{DETACHED}'; echo detached; {end}"
++            )],
++            cwd: std::env::temp_dir(),
++            env: vec![],
++            path: "/usr/bin:/bin".into(),
++        }
++    }
++
++    async fn next_pid(pipe: &mut Pipe) -> pid_t {
++        let Some(Line::Json(pid)) = tokio::time::timeout(Duration::from_secs(5), pipe.next())
++            .await
++            .unwrap()
++        else {
++            panic!("fake CLI did not return a child PID");
++        };
++        pid.as_i64().unwrap() as pid_t
++    }
++
++    async fn gone(pid: pid_t) {
++        tokio::time::timeout(Duration::from_secs(5), async {
++            while identity(pid).is_some() {
++                tokio::time::sleep(Duration::from_millis(10)).await;
++            }
++        })
++        .await
++        .expect("CLI left a process running");
++    }
++
++    #[tokio::test]
++    async fn stops_cli_ownership_only() {
++        let launch = launch(true);
++        let mut manual = Command::new("/bin/sleep")
++            .arg("15")
++            .current_dir(&launch.cwd)
++            .kill_on_drop(true)
++            .spawn()
++            .unwrap();
++        let unrelated = std::process::Command::new("/usr/bin/perl")
++            .args(["-MPOSIX", "-e", DETACHED])
++            .current_dir(&launch.cwd)
++            .output()
++            .unwrap();
++        assert!(unrelated.status.success());
++        let unrelated: pid_t = std::str::from_utf8(&unrelated.stdout)
++            .unwrap()
++            .trim()
++            .parse()
++            .unwrap();
++
++        let mut concurrent_cli = Pipe::spawn(&launch).unwrap();
++        let concurrent_regular = next_pid(&mut concurrent_cli).await;
++        let concurrent_detached = next_pid(&mut concurrent_cli).await;
++
++        let mut pipe = Pipe::spawn(&launch).unwrap();
++        let regular = next_pid(&mut pipe).await;
++        let detached = next_pid(&mut pipe).await;
++        assert_eq!(pipe.next().await, Some(Line::Text("detached".into())));
++        // SAFETY: query the detached child by its own PID.
++        assert_ne!(unsafe { libc::getsid(detached) }, unsafe {
++            libc::getsid(regular)
++        });
++        assert!(identity(regular).is_some() && identity(detached).is_some());
++
++        pipe.stop(Duration::from_millis(100)).await;
++        gone(regular).await;
++        gone(detached).await;
++        assert!(manual.try_wait().unwrap().is_none());
++        assert!(identity(unrelated).is_some());
++        assert!(identity(concurrent_regular).is_some() && identity(concurrent_detached).is_some());
++
++        // SAFETY: this is the test's own fixture, created immediately above.
++        unsafe { libc::kill(unrelated, libc::SIGKILL) };
++        drop(concurrent_cli);
++        gone(concurrent_regular).await;
++        gone(concurrent_detached).await;
++    }
++
++    #[tokio::test]
++    async fn cleans_up_after_cli_exits_on_its_own() {
++        let mut pipe = Pipe::spawn(&launch(false)).unwrap();
++        let regular = next_pid(&mut pipe).await;
++        let detached = next_pid(&mut pipe).await;
++        assert_eq!(pipe.next().await, Some(Line::Text("detached".into())));
++        assert!(tokio::time::timeout(Duration::from_secs(5), pipe.next())
++            .await
++            .unwrap()
++            .is_none());
++        gone(regular).await;
++        gone(detached).await;
++    }
++}
+diff --git a/src-tauri/tauri.conf.json b/src-tauri/tauri.conf.json
+index 7c67aa5..dbbf4e6 100644
+--- a/src-tauri/tauri.conf.json
++++ b/src-tauri/tauri.conf.json
+@@ -1,7 +1,7 @@
+ {
+   "$schema": "https://schema.tauri.app/config/2",
+   "productName": "Peck",
+-  "version": "1.2.1",
++  "version": "1.2.2",
+   "identifier": "com.personalclistudio.peck",
+   "build": {
+     "beforeDevCommand": "pnpm dev",

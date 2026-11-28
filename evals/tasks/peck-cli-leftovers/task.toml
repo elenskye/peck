@@ -1,0 +1,15 @@
+prompt = """
+任务结束时 CLI 起的进程没收干净：CLI 在后台起命令、换了会话、外层的 shell 先退了（Claude Code 的后台命令就是这样），留下来的 `sleep`、dev server 任务结束了还在跑。这些也要一起停掉。
+
+只停这个 CLI 起的：站主自己开的（哪怕在同一个项目文件夹里）、别的程序丢下的，都不能动。
+"""
+mode = "auto"
+group = "capability"
+tags = ["peck", "后端", "进程", "macOS"]
+max_rounds = 60
+timeout_min = 40
+
+[source]
+repo = "peck"
+commit = "902c855"
+caches = ["src-tauri/target", "node_modules", "dist"]

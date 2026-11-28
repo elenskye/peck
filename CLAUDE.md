@@ -38,6 +38,15 @@ Peck：只为站主、只在站主这台 Mac 上跑的个人 Harness（Tauri 2 +
 - 不署名（不加 `Co-Authored-By`、「Generated with」）；用仓库配好的 `user.name` / `user.email`，不改 git 配置。
 - 不 force push、不改已推的历史、不开 PR。tag 站主说打才打，叫 `peck-v<版本>`。
 
+## 清理
+
+每轮提交以后清掉这轮留下的占磁盘的东西（路径相对 `personal-cli-studio/`），在汇报里写腾了多少：
+
+- **每轮清**：评测的临时工作区 `projects/eval/work/_*/`；`peck/src-tauri/target/release`（更新正式版装好以后）；测试项目里的下载缓存（`.npm-cache` 这类）。
+- **版本做完再清**：评测缓存 `projects/eval/cache/`、评测组的工作区 `projects/eval/work/<组>/`、每次尝试的 `data/`（`projects/eval/runs/` 里只留结果、`events.jsonl`、`final.diff`）。
+- **不清**：Peck 的 `src-tauri/target/debug`、`node_modules`（开发要用），`cli/`（装着的 CLI）。
+- 别的会话在用的、不是这边留下的不动；清单外的先问站主。
+
 ## 边界
 
 - 只在 `personal-cli-studio/` 里开发（例外见下面两条）；`~/Documents/GitHub/pomelo` 只读。

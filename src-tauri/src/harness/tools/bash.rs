@@ -220,6 +220,20 @@ pub fn sandbox_profile(root: &Path, temp: &Path, home: &Path, sandbox: Sandbox, 
     )
 }
 
+/// 评测的围栏（只有 `peck eval` 有，见 `eval.rs`）：`deny_read` 里的文件读不了内容、文件夹列不了，`allow_read` 例外。
+/// 只挡读内容不挡读属性：路径上一层层 `stat`（git、cargo 找根）照常。接在规则最后（后面的优先）。
+pub fn fence_rules(f: &crate::eval::Fence) -> String {
+    if f.deny_read.is_empty() {
+        return String::new();
+    }
+    let list = |ps: &[PathBuf]| ps.iter().map(|p| format!("(subpath {})", sb(p))).collect::<Vec<_>>().join(" ");
+    let mut out = format!("(deny file-read-data {})", list(&f.deny_read));
+    if !f.allow_read.is_empty() {
+        out.push_str(&format!("(allow file-read-data {})", list(&f.allow_read)));
+    }
+    out
+}
+
 /// 这个文件夹的 git 目录：`.git` 是文件夹就是它；是文件（git worktree）就是它指的那个，加上共用的那个（`commondir`）。
 fn git_dirs(dir: &Path) -> Vec<PathBuf> {
     let dot = dir.join(".git");
@@ -355,6 +369,9 @@ pub async fn run_command(
         let mut profile = if sandbox == Sandbox::Off { keychain_only_profile() } else { sandbox_profile(&ctx.root, &temp, &home, sandbox, &ctx.writable_extra(), &ctx.read_only_extra(), scope) };
         if matches!(sandbox, Sandbox::Project | Sandbox::Commit) {
             profile.push_str(&real_cargo.as_deref().and_then(cargo_caches).unwrap_or_default());
+        }
+        if let Some(fence) = crate::eval::fence() {
+            profile.push_str(&fence_rules(fence));
         }
         let mut c = tokio::process::Command::new("/usr/bin/sandbox-exec");
         c.args(["-p", &profile, "/bin/sh", "-c", &command]);
@@ -756,6 +773,36 @@ mod tests {
         let ro = run(&ctx, &cmd, Sandbox::ReadOnly, None, never(), |_| {}).await.unwrap();
         assert!(!ro.output.lines().next().unwrap_or("").starts_with(&*home.to_string_lossy()), "PLAN 照旧用 Peck 给的：{}", ro.output);
         let _ = std::fs::remove_dir_all(&home);
+    }
+
+    /// 评测的围栏（v1.3.0）：挡住的读不了、列不了，例外的照常，属性照常读（git、cargo 找根要 `stat` 上一层层）。
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn the_eval_fence_blocks_reads_but_not_the_attempt_itself() {
+        if crate::harness::tools::bash::nested_sandbox() {
+            return;
+        }
+        let top = std::env::temp_dir().canonicalize().unwrap().join(format!("peck-fence-{}", uuid::Uuid::new_v4()));
+        let ws = top.join("work/ws");
+        std::fs::create_dir_all(top.join("repo")).unwrap();
+        std::fs::create_dir_all(&ws).unwrap();
+        std::fs::write(top.join("repo/fix.rs"), "secret").unwrap();
+        std::fs::write(ws.join("a.txt"), "mine").unwrap();
+        let fence = crate::eval::Fence { deny_read: vec![top.clone()], allow_read: vec![ws.clone()], deny_urls: vec![] };
+        let rules = fence_rules(&fence);
+        assert!(rules.starts_with("(deny file-read-data (subpath ") && rules.contains("(allow file-read-data (subpath "), "{rules}");
+        assert!(fence_rules(&crate::eval::Fence::default()).is_empty());
+        let profile = format!("{}{rules}", keychain_only_profile());
+        let sh = |cmd: &str| std::process::Command::new("/usr/bin/sandbox-exec").args(["-p", &profile, "/bin/sh", "-c", cmd]).current_dir(&ws).output().unwrap();
+        let ok = |cmd: &str| sh(cmd).status.success();
+        assert!(ok("cat a.txt && ls . && echo x > b.txt && cat b.txt"), "工作区里照常");
+        assert!(ok("git init -q && git add -A && git -c user.name=t -c user.email=t@t commit -qm x && git status --short && /bin/pwd -P"), "git 照常");
+        assert!(!ok("cat ../../repo/fix.rs"), "挡住的文件读不了");
+        assert!(!ok(&format!("cat {}", top.join("repo/fix.rs").display())), "绝对路径也一样");
+        assert!(!ok("ls ../.."), "挡住的文件夹列不了");
+        assert!(ok("test -f ../../repo/fix.rs"), "属性照常");
+        assert!(String::from_utf8_lossy(&sh("cat ../../repo/fix.rs").stderr).contains("Operation not permitted"));
+        let _ = std::fs::remove_dir_all(&top);
     }
 
     /// cargo 的下载缓存（v1.1.12）：只放开 registry、git 和那几个锁，`bin`、配置照样写不了。

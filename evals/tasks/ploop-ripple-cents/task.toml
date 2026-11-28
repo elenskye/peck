@@ -2,7 +2,7 @@ prompt = """
 商品价格我改成按「分」存整数了（`src/catalog.ts` 里的 `price` 已经改好），其余还按「元」算的地方都改过来：金额在代码里一律用分，只有显示和导出还是元、两位小数。
 """
 mode = "auto"
-group = "capability"
+group = "regression"
 tags = ["ploop", "牵连改", "单位"]
 max_rounds = 40
 timeout_min = 25

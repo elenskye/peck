@@ -5,7 +5,7 @@ import { spawn, spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, openSync, closeSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
-import { ASK_REPLY, EVALS, HOME, REPO, allTaskIds, grade, loadTask, materialize, metrics, sh, type Grade, type Metrics, type Task } from "./lib/core.ts";
+import { ASK_REPLY, EVALS, HOME, REPO, allTaskIds, fenceFor, grade, leakOf, loadTask, materialize, metrics, sh, type Grade, type Metrics, type Task } from "./lib/core.ts";
 import { minDetectable, paired, passAt1, passHatK, saturated, type Interval, type Runs } from "./lib/stats.ts";
 
 const HELP = `pnpm eval run <组.json> [--keys <Key 目录>] [--no-build] [--keep]
@@ -156,15 +156,21 @@ async function attempt(ctx: Ctx, task: Task, arm: Arm, n: number, costCap: numbe
     materialize(task, ws);
     const attemptFile = join(dir, "attempt.json");
     writeJson(attemptFile, {
-      workspace: ws, prompt: task.prompt, permission: task.mode, ui, script, keys: script ? undefined : ctx.keys,
+      workspace: ws, prompt: task.prompt, permission: task.mode, ui, script,
       costCap, timeoutSecs: task.timeoutMin * 60, askReply: ASK_REPLY, out: dir,
     });
     const data = join(dir, "data");
-    const env: NodeJS.ProcessEnv = { ...process.env, PECK_DATA_DIR: data, PECK_SHADOW_ROOT: join(data, "shadow") };
-    if (script) delete env.PECK_API_MODE; else env.PECK_API_MODE = "real";
+    // Key 目录和围栏只走环境变量，不进 attempt.json。
+    const fence = fenceFor(ws, data, ctx.keys);
+    const env: NodeJS.ProcessEnv = { ...process.env, PECK_DATA_DIR: data, PECK_SHADOW_ROOT: join(data, "shadow"), PECK_EVAL_FENCE: JSON.stringify(fence) };
+    if (script) { delete env.PECK_API_MODE; delete env.PECK_EVAL_KEYS; } else { env.PECK_API_MODE = "real"; env.PECK_EVAL_KEYS = ctx.keys; }
     const killed = await runPeck(ctx.bin, dir, env, (task.timeoutMin * 60 + 180) * 1000);
     const outcome = existsSync(join(dir, "outcome.json")) ? readJson<Outcome>(join(dir, "outcome.json")) : null;
     let infra = infraOf(outcome, killed);
+    if (!infra) {
+      const leak = leakOf(join(dir, "events.jsonl"), fence);
+      if (leak) infra = `越界：${leak}`;
+    }
     let g: Grade | null = null;
     if (!infra && outcome?.baseCommit) {
       g = await grade(task, ws, outcome.baseCommit, join(dir, "final.diff"));
@@ -321,10 +327,10 @@ async function checkTasks(ids: string[]) {
     const altDir = join(task.dir, "alt");
     const alts = existsSync(altDir) ? readdirSync(altDir).filter((f) => f.endsWith(".patch")).sort() : [];
     if (!alts.length) problems.push("缺换写法的解（alt/*.patch）");
-    const altResults: { file: string; passed: boolean }[] = [];
+    const altResults: ({ file: string } & Grade)[] = [];
     for (const f of alts) {
       const g = await tryWith(join(altDir, f));
-      altResults.push({ file: f, passed: g.passed });
+      altResults.push({ file: f, ...g });
       if (!g.passed) problems.push(`换写法的解 ${f} 没过：${g.tests.filter((t) => !t.ok).map((t) => t.name).join("、")}`);
     }
     rmSync(ws, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
@@ -354,11 +360,12 @@ async function regrade(args: string[]) {
     const base = materialize(task, ws);
     const diff = join(dir, "final.diff");
     const applied = !existsSync(diff) || readFileSync(diff, "utf8").trim() === "" || sh("git", ["-C", ws, "apply", "--binary", diff], { ok: true }).status === 0;
-    if (!applied) {
+    const g = applied ? await grade(task, ws, base) : null;
+    rmSync(ws, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+    if (!g) {
       console.log(`✗ ${r.task}/${r.arm}/${r.n}：final.diff 打不上（可能改了认结构时建的文件），没重判`);
       continue;
     }
-    const g = await grade(task, ws, base);
     // 起点的提交号不一样，`changed` 照旧用原来那次的（diff 是同一份）。
     const next: Result = { ...r, grade: { ...g, changed: r.grade!.changed }, passed: !!g.passed && !g.infra, score: g.score };
     writeJson(join(dir, "grade.json"), next.grade);
