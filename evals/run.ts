@@ -84,14 +84,23 @@ function peckCommit(): { commit: string; dirty: boolean } {
   return { commit, dirty };
 }
 
-/** 这一组每个臂已经花了多少：所有尝试（连 infra 重跑的）的 outcome.json，路径是 `<题>/<臂>/<第几次>[.infra-k]/`。 */
+/**
+ * 这一组每个臂已经花了多少：所有尝试（连 infra 重跑的）的 outcome.json，路径是 `<题>/<臂>/<第几次>[.infra-k]/`。
+ * 另记 `<臂>|<主角色>`：分段的臂按每一段的主角色各花了多少挑段。
+ */
+const stageKey = (arm: string, main: string) => `${arm}|${main}`;
 function spentByArm(dir: string): Map<string, number> {
   const out = new Map<string, number>();
+  const add = (k: string, usd: number) => out.set(k, (out.get(k) ?? 0) + usd);
   const walk = (d: string, depth: number, arm: string) => {
     if (!existsSync(d)) return;
     for (const f of readdirSync(d, { withFileTypes: true })) {
       if (f.isDirectory() && f.name !== "data" && !f.name.startsWith("_")) walk(join(d, f.name), depth + 1, depth === 1 ? f.name : arm);
-      else if (f.name === "outcome.json" && arm) out.set(arm, (out.get(arm) ?? 0) + (readJson<Outcome>(join(d, f.name)).costUsd ?? 0));
+      else if (f.name === "outcome.json" && arm) {
+        const o = readJson<Outcome>(join(d, f.name));
+        add(arm, o.costUsd ?? 0);
+        if (o.model) add(stageKey(arm, `api:${o.model}`), o.costUsd ?? 0);
+      }
     }
   };
   walk(dir, 0, "");
@@ -234,7 +243,7 @@ async function runSuite(args: string[]) {
   const sumArms = (names: string[]) => names.reduce((x, n) => x + (byArm.get(n) ?? 0), 0);
   const pools = (suite.budgets ?? []).map((b) => ({ ...b, reserved: 0 }));
   const poolOf = (arm: string) => pools.find((p) => p.arms.includes(arm));
-  let spent = sumArms([...byArm.keys()]);
+  let spent = sumArms([...byArm.keys()].filter((k) => !k.includes("|")));
   let reserved = 0;
   let running = 0;
   let stopped: string | null = null;
@@ -270,12 +279,11 @@ async function runSuite(args: string[]) {
           continue;
         }
       }
-      // 分段的臂：照这个臂真花掉的挑一段（不算同时在跑的预留：算了就会提前换到下一段）。
+      // 分段的臂：每一段照它自己的主角色真花掉的算，没到 `untilUsd` 就用它（不算同时在跑的预留：算了就会提前换到下一段）。
       // 段的界是软的：同时在跑的几次可能越过一次的钱；整笔的上限照样是硬的。
       let arm = a;
       if (a.stages?.length) {
-        const used = byArm.get(a.name) ?? 0;
-        const stage = a.stages.find((x) => x.untilUsd === undefined || x.untilUsd > used + 0.001) ?? a.stages[a.stages.length - 1];
+        const stage = a.stages.find((x) => x.untilUsd === undefined || x.untilUsd > (byArm.get(stageKey(a.name, x.main)) ?? 0) + 0.001) ?? a.stages[a.stages.length - 1];
         arm = { ...a, ui: { ...a.ui, ploop: { main: stage.main } } };
       }
       running++;
@@ -287,6 +295,10 @@ async function runSuite(args: string[]) {
       running--;
       spent += r.costUsd;
       byArm.set(a.name, (byArm.get(a.name) ?? 0) + r.costUsd);
+      if (a.stages?.length) {
+        const k = stageKey(a.name, String((arm.ui as { ploop: { main: string } }).ploop.main));
+        byArm.set(k, (byArm.get(k) ?? 0) + r.costUsd);
+      }
       done++;
       results.push(r);
       const mark = r.infra ? `infra（${r.infra}）` : r.passed ? "过" : `没过（${r.outcome?.reason ?? "?"}，${Math.round(r.score * 100)}%）`;

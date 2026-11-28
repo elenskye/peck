@@ -96,7 +96,7 @@ TOML 只认这几种写法：注释、`[表]`、`[[表数组]]`、字符串（�
 
 ## 臂和组
 
-臂（`arms/<名>.json`）：`ui` 原样存进 Peck 的界面设置（`ploop.main` 是主角色 `api:<供应商>/<模型>`，`efforts`、`subagents`、`maxRounds` 照设置 → AGENTS 的格式）；`script` 有就用假模型照剧本答（每一步都要带 `usage`，不然 Peck 停下）、不花钱；`peck` 可选，写了提交号就只在那个提交上跑；`stages` 可选，分段换主角色（`[{ "untilUsd": 10, "main": … }, { "main": … }]`：按这个臂真花掉的挑段，界是软的，同时在跑的几次可能越过一次的钱）。
+臂（`arms/<名>.json`）：`ui` 原样存进 Peck 的界面设置（`ploop.main` 是主角色 `api:<供应商>/<模型>`，`efforts`、`subagents`、`maxRounds` 照设置 → AGENTS 的格式）；`script` 有就用假模型照剧本答（每一步都要带 `usage`，不然 Peck 停下）、不花钱；`peck` 可选，写了提交号就只在那个提交上跑；`stages` 可选，分段换主角色（`[{ "untilUsd": 10, "main": … }, { "main": … }]`：每一段按它自己的主角色真花掉的算，界是软的，同时在跑的几次可能越过一次的钱）。
 
 组（`suites/<名>.json`）：`name`、`tasks`（题号，或 `all`（不含 holdout 和标了 `sample` 的样题）、`group:<组>`、`tag:<标签>`）、`arms`（第一个是对比的基准）、`attempts`（至少 3）、`concurrency`、`budgetUsd`（站主批的总预算，真跑必填；`name` 一样的组结果共用，已经花的也算在里面）、`noise`（可选：两个同配置的臂，测噪声底）。
 
