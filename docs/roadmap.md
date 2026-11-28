@@ -22,7 +22,7 @@ Peck 是只为站主、只在站主这台 Mac 上跑的个人 **Harness**：包�
 | 1 框架 | Claude Code | 题目格式；`peck eval` 隐藏子命令跑一次尝试（走 `start_peck_run`，像点开项目一样先装好 Git Plan；审批卡片一律拒、ASK 回固定的话，各记次数）；`pnpm eval` 跑一组（隔离、判分、trace、结果 JSON / JSONL、能接着跑、花费硬上限、infra 自动重跑）；`ScriptedModel` 跑 2 道样题 | 一条命令跑完 2 题 × 2 次，结果和 trace 齐全；中途杀掉再跑自动接着做；参考答案判过、空改动判不过；不花钱 | 完成 |
 | 2 题库 | Claude Code；Codex 每题写一份换写法的解 | 从 Peck、Pomelo、visual-atelier 的历史挖约七成，专门出约两成考 PLOOP（排队、auditor、牵连改、先查再改、联网）；15–20 题 + holdout 3–5 题，标 `regression` / `capability` / `holdout` | 每题过三条校验：参考答案过、空改动不过、换一种写法也过 | 完成 |
 | 3 校准 | Claude Code | 请站主批总预算、定对照臂；最便宜的主角色真跑 1–2 题量单次花费；Gateway 加 OpenRouter 一家、模型目录加 Qwen4 Max（OpenRouter、百炼各一条，站主要的参照臂）；每题默认配置跑 1 次；同一配置跑两遍测噪声底；读失败的过程，修掉或换掉坏题；站主追加的（2026-11-28）：基线题 Flash 几乎全过，加 3 道更难的能力题；评测加围栏（模型读得到工作区外的源仓库和题库）；按通过率重新分组 | 有噪声底的数；0% 的题都查过；OpenRouter、百炼的 Qwen4 Max 真跑通 | 完成 |
-| 4 基线 | Claude Code | 基准臂（DeepSeek Flash 主角色 + 站主现在的子代理）+ 2 个对照臂（主角色换 Qwen4 Max、Flash 关子代理），每题每臂 ≥3 次、交替跑；holdout 用基准臂跑 3 次 | 一页 v1.3.0 基线报告（`evals/reports/`） | 进行中 |
+| 4 基线 | Claude Code | 基准臂（DeepSeek Flash 主角色 + 站主现在的子代理）+ 2 个对照臂（主角色换 Qwen4 Max、Flash 关子代理），每题每臂 ≥3 次、交替跑；holdout 用基准臂跑 3 次；站主追加的（2026-11-28）：Qwen 先每题跑 1 次量单价再定，预算加到 $27 | 一页 v1.3.0 基线报告（`evals/reports/`） | 完成 |
 | 5 固化 | Claude Code | `testing.md` 写「改 PLOOP 前后跑评测」；`CLAUDE.md` 文档表加 `evals/`；账本、HANDOFF；版本号四处、更新正式版 | 文档齐全，正式版是 1.3.0 | 未开始 |
 
 ## 之后要做的
@@ -31,6 +31,8 @@ Peck 是只为站主、只在站主这台 Mac 上跑的个人 **Harness**：包�
 
 - **自定义子代理**（v1.3.0 之后；改前后各跑一轮评测）：在五类以外自己加类型（名字、做什么、给哪些工具、模型）；插件带的子代理（`agents/`）一起接。
 - **自动审查**：先不做；现在审查是主角色自己派 auditor，或 `/review`。
+- **PLOOP 可以试的**（v1.3.0 基线暴露的；改前后各跑一轮评测）：轮数过半还没改动时提醒先动手（Flash 在 `peck-cli-leftovers` 上大半轮查资料、撞上限时一处没改）；收尾前把原来的测试跑一遍（几次把原来的测试改坏了还交了）。
+- **题库更能分高低**：v1.3.0 的 18 题里 10 道四个臂每次都过，只看得出约 10 个点的差；多出几道 Flash 常做不对的题，或每题跑 5 次。
 - Peck 接手站主的其他项目。
 - 多家 CLI 和 Peck Loop 的 Benchmark。
 - xAI 直连、GitHub Copilot CLI、Amp、Qwen Code。
@@ -66,11 +68,14 @@ Peck 是只为站主、只在站主这台 Mac 上跑的个人 **Harness**：包�
 
 | 版本 | 对象 | 模型 | 用了 | 做了什么 |
 | --- | --- | --- | ---: | --- |
+| v1.3.0 | PLOOP 基线（Qwen 臂） | Qwen4 Max + 基准的子代理 | $23.14（上限 $27；OpenRouter $10.36、百炼 $12.78） | 18 题 × 3 次：87%，和基准臂持平；每次 $0.42、11 分钟；预算快用完时截断的 2 次作废、加了预算补跑 |
+| v1.3.0 | PLOOP 基线（Flash 关子代理、噪声臂补新题） | DeepSeek Flash | $2.68（Flash 的 $10 里，这一笔一共用了 $6.64 / $8.5） | 关子代理 18 题 × 3 次 93%；噪声臂补 3 道新题 × 3 次；旧的预算分法误跳过的 3 次补上了 |
+| v1.3.0 | PLOOP holdout（Flash 基准臂） | DeepSeek Flash + 子代理 | $0.58（上限 $1.5） | 4 题 × 3 次过 9 次；`peck-mktemp-bypass` 3 次都没过 |
 | v1.3.0 | Codex（订阅） | gpt-6.2-sol（xhigh） | 21 个小任务（第 17 个前后碰到订阅用量上限，恢复后补了 2 个） | Phase 2 每题写一份换写法的解，16 道用上了 |
 | v1.3.0 | Codex（订阅） | gpt-6.2-sol（xhigh） | 3 个小任务 | Phase 3 三道新题各写一份换写法的解，都用上了 |
 | v1.3.0 | PLOOP 噪声（Flash 基准臂、噪声臂） | DeepSeek Flash + 子代理 | $2.47（Flash 的 $10 里） | 15 题 × 3 次 × 2 臂（校准那 15 次接着用；含 infra 重跑 $0.05）：噪声底约 8 个点，两臂差 −4 点；读过的失败 2 次都是模型没做对 |
 | v1.3.0 | PLOOP 难题校准（Flash 基准臂） | DeepSeek Flash + 子代理 | $0.59（Flash 的 $10 里） | 3 道新题各 3 次：过 4 次（PikPak 判分放宽到题面点名的以后重判 1 次） |
 | v1.3.0 | PLOOP 重跑越界的（Flash 两个臂） | DeepSeek Flash + 子代理 | $0.19（Flash 的 $10 里） | 加围栏前有 3 次读了工作区外的真仓库、题库、别的工作区，作废、带围栏重跑：过 2 次，leftovers 那次没过 |
-| v1.3.0 | OpenRouter、Aliyun | Qwen4 Max | 2 + 2 次请求（约 $0.002，算进 Qwen 的 $20） | `live_two_requests` 验新接的两条路：调工具、思考、用量、花费都对 |
+| v1.3.0 | OpenRouter、Aliyun | Qwen4 Max | 2 + 2 次请求（约 $0.002，算进 Qwen 的那一笔） | `live_two_requests` 验新接的两条路：调工具、思考、用量、花费都对 |
 | v1.3.0 | PLOOP 校准（Flash 基准臂） | DeepSeek Flash + 子代理 | $0.70（Flash 的 $10 里） | 15 题各跑 1 次：14 过（审完判分修了一处，重判后）；`peck-mktemp-rm` 撞 60 轮上限没做完 |
 | v1.3.0 | PLOOP 试跑 | DeepSeek Flash、Opus 5.5 xhigh | $1.84（上限 $8） | 两个臂各跑 `ploop-queue-text`、`peck-quota-stale` 一次：4 次都过；每次 Flash $0.004–0.027、Opus $0.37–1.44 |

@@ -1,6 +1,6 @@
 # 当前交接
 
-更新：2026-11-28。正式版 **v1.2.1**（已装、已推）。**v1.3.0 在做**（Phase 0–3 做完，Phase 4 等站主批）：PLOOP 评测基线，Phase 表在 [docs/roadmap.md](./docs/roadmap.md#phase)，各 Phase 状态只看那张表。
+更新：2026-11-29。正式版 **v1.2.1**（已装、已推）。**v1.3.0 在做**（Phase 0–4 做完，Phase 5 等站主批）：PLOOP 评测基线，Phase 表在 [docs/roadmap.md](./docs/roadmap.md#phase)，各 Phase 状态只看那张表。
 
 ## 这一版（1.3.0，进行中）
 
@@ -35,8 +35,15 @@
 - **分组**（站主定的线）：基准臂和噪声臂已有的全部尝试，通过率 ≥ 80% 的是 `regression`。4 道每次都过的 `ploop-*` 和 `peck-keychain-sandbox`（5/6）改成 `regression`。
 - **判分修的**：PikPak 的隐藏测试原来要去掉 `| < > " \` 的替身，题面只点名了 `: ? *`，放宽到题面说的（站主定的），存着的重判；keychain 改成真起沙箱查 mach 服务（站主定的）；mktemp 去掉题面没说的写法。判分命令超时就结束、命令退了不再等丢下的进程关管道；隐藏测试起的进程不接管道、收尾在 `Drop` 里；`regrade` 和出题工具用完删工作区。
 - **围栏**（站主定的，`6ac261b`）：加之前有 3 次（各拿到「过」）读了工作区外的真 Peck 仓库、题库里的参考答案和隐藏测试、别的工作区；作废、带围栏重跑。现在 `peck eval` 的命令读不了 `~/Documents`、桌面、下载、Peck 正式版和各家 CLI 的数据（这次的工作区和数据目录例外），读网页、搜索结果挡掉源仓库的 GitHub 用户；跑完再扫，碰了又没被挡住的记成 infra 重跑。用假模型真跑验过：读真仓库、题库、Key 目录、上一层都是 `Operation not permitted`，GitHub 被拒，工作区里 git、cargo、`pnpm check` 照常。Key 目录也改成只走环境变量，已有的 `attempt.json` 里抹掉了。
-- **花费**：Flash 这笔一共 $3.96（校准 $0.70、噪声 $2.47、难题 $0.59、重跑 $0.19），剩 $4.54；Qwen 还没花（除了验接入的约 $0.002）。
-- Phase 4 用 `evals/suites/v1.3.0-baseline.json`（四个臂，结果和前面共用，做完的跳过）和 `v1.3.0-holdout.json`；基准臂 18 题 × 3 次已经齐了。
+- **花费**：Flash 这笔 $3.96（校准 $0.70、噪声 $2.47、难题 $0.59、重跑 $0.19）。
+
+### Phase 4 基线（做完）
+
+- **报告**：[evals/reports/v1.3.0-baseline.md](./evals/reports/v1.3.0-baseline.md)（四个臂 × 18 题 × 3 次）、[v1.3.0-holdout.md](./evals/reports/v1.3.0-holdout.md)（基准臂 × 4 题 × 3 次）；同目录的 `.json` 是下一版 `--baseline` 用的。失败的过程都读过（`projects/eval/runs/<组>/review.json`），都是模型没做对。
+- **结论**：基准臂 87%、Qwen4 Max 87%、Flash 关子代理 93%、噪声臂 93%；和基准臂的差都在噪声底（约 10 个点）以内。Qwen4 Max 每次 $0.42（Flash $0.04）、11 分钟（Flash 6 分钟），只在 `peck-cli-leftovers` 上明显强（2/3，Flash 三个臂 1/9）。holdout 75%，`peck-mktemp-bypass` 0/3。
+- **站主定的**（2026-11-28）：Qwen 先每题跑 1 次量单价（$0.38），再加到 $22，第 2 次更贵又加到 $27（花了 $23.14）。判分改了两处，都重新校验、重判过：`peck-ploop-main` 也认 `keyPending`（只在暂时用不了时留着选的那个），`pomelo-pikpak-names` 只查碰文件名的命令（`about` 不查）。
+- **评测框架修的**：每次的花费上限按并发位平分（原来按空位分，另一个位跑别的那笔时会把这笔全占走，下一次当成花完跳过）；分段的臂每段按自己的主角色真花掉的挑（原来算上同时在跑的预留，提前换到百炼）；被花费上限截断的记成 infra、不写结果，加了预算再跑会补；infra 的编号接着上一回的，不盖掉。
+- **花费**：Qwen $23.14（OpenRouter $10.36、百炼 $12.78），Flash 两个对照臂 $2.68（Flash 这笔一共 $6.64 / $8.5），holdout $0.58 / $1.5。
 
 ### 评测要守的
 
@@ -114,4 +121,4 @@
 
 ## 下一步
 
-等站主批 Phase 4（Qwen 臂的 $20 大概跑不满 18 题 × 3 次，怎么分站主定）。
+等站主批 Phase 5 固化（`testing.md` 写「改 PLOOP 前后跑评测」、`CLAUDE.md` 文档表加 `evals/`、版本号四处、更新正式版、版本做完照 `CLAUDE.md`「清理」清评测缓存和每次尝试的 `data/`）。

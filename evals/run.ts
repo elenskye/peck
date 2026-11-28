@@ -20,7 +20,7 @@ pnpm eval regrade <组.json> [<题>/<臂>/<第几次> …]
 pnpm eval report <组.json> [--out evals/reports/<版本>-<名字>] [--baseline <旧报告.json>]
   汇总成一页中文报告（pass@1 带区间、pass^3、按题配对的差、噪声底、花费、计数、没读过的失败）。`;
 
-/** 臂的一段：这个臂花到 `untilUsd` 以前主角色用 `main`（比如先 OpenRouter、再百炼）；最后一段不写 `untilUsd`。 */
+/** 臂的一段：主角色用 `main`，直到这一段自己（这个 `main`）花到 `untilUsd`（比如先 OpenRouter、再百炼）；最后一段不写 `untilUsd`。 */
 type Stage = { untilUsd?: number; main: string };
 type Arm = { name: string; ui: Record<string, unknown>; script?: string; peck?: string; stages?: Stage[] };
 /** 几个臂共用的一笔预算。 */
