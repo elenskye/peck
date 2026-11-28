@@ -65,12 +65,28 @@ export function paired(a: Map<string, Runs>, b: Map<string, Runs>): Interval & {
 }
 
 /**
- * 噪声底：同一个配置跑两遍（A/A）每题的差 → 这么多题能看出的最小差别。
- * 双侧 5%、功效 80%：≈ (1.96 + 0.84) × 差的标准差 / √题数。
+ * 噪声底：同一个配置跑两遍（A/A）→ 这么多题、这么多次能看出的最小差别。双侧 5%、功效 80%：2.8 × 均差的标准误。
+ * 标准误取两种估法里大的那个：A/A 每题差的实际离散；按每题两边合起来的通过率 p 算的抽样方差 p(1−p)(1/kA + 1/kB)。
+ * 只用前一种，两遍碰巧每题一样（题多半全过时常见）就会算出 0。
  */
-export function minDetectable(diffs: number[]): number {
+export function minDetectable(a: Map<string, Runs>, b: Map<string, Runs>): number {
+  const diffs = diffsOf(a, b);
   if (diffs.length < 2) return NaN;
+  const n = diffs.length;
   const m = avg(diffs);
-  const sd = Math.sqrt(diffs.reduce((s, d) => s + (d - m) ** 2, 0) / (diffs.length - 1));
-  return (2.8 * sd) / Math.sqrt(diffs.length);
+  const observed = Math.sqrt(diffs.reduce((s, d) => s + (d - m) ** 2, 0) / (n - 1) / n);
+  let v = 0;
+  for (const [task, ra] of a) {
+    const rb = b.get(task);
+    if (!ra.length || !rb?.length) continue;
+    const p = (ra.filter(Boolean).length + rb.filter(Boolean).length) / (ra.length + rb.length);
+    v += p * (1 - p) * (1 / ra.length + 1 / rb.length);
+  }
+  return 2.8 * Math.max(observed, Math.sqrt(v) / n);
+}
+
+/** 所有臂每次都过的题：分不出高低（天花板）。 */
+export function saturated(arms: Map<string, Runs>[]): string[] {
+  const tasks = new Set(arms.flatMap((m) => [...m.keys()]));
+  return [...tasks].filter((t) => arms.every((m) => (m.get(t) ?? []).every(Boolean))).sort();
 }

@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { parseToml } from "../lib/toml.ts";
 import { globMatch } from "../lib/core.ts";
-import { bootstrap, diffsOf, minDetectable, paired, passAt1, passHatK } from "../lib/stats.ts";
+import { bootstrap, diffsOf, minDetectable, paired, passAt1, passHatK, saturated } from "../lib/stats.ts";
 
 test("toml: the subset tasks use", () => {
   const t = parseToml(`# 注释
@@ -65,6 +65,15 @@ test("paired difference and the noise floor", () => {
   const b = new Map([["t1", [true, false]], ["t2", [true, false]], ["t4", [true, true]]]);
   assert.deepEqual(diffsOf(a, b), [0.5, 0]);
   assert.equal(paired(a, b).tasks, 2);
-  assert.ok(Number.isNaN(minDetectable([0.1])));
-  assert.ok(Math.abs(minDetectable([0.1, -0.1, 0.1, -0.1]) - (2.8 * Math.sqrt(0.04 / 3)) / 2) < 1e-9);
+  assert.ok(Number.isNaN(minDetectable(new Map([["t1", [true]]]), new Map([["t1", [false]]]))));
+  // 每题差 ±0.5：实际离散大过抽样方差。
+  const x = new Map([["t1", [true, false]], ["t2", [true, true]], ["t3", [true, false]], ["t4", [true, true]]]);
+  const y = new Map([["t1", [false, false]], ["t2", [true, false]], ["t3", [true, true]], ["t4", [true, false]]]);
+  // 差 [.5, .5, −.5, .5]：标准误 √(0.25 / 4) = 0.25；抽样方差那边 √0.75 / 4 ≈ 0.217。
+  assert.ok(Math.abs(minDetectable(x, y) - 2.8 * 0.25) < 1e-9);
+  // 两遍每题一样：实际离散是 0，按抽样方差算（一道 2/3 的题、其余全过）。
+  const same = new Map([["t1", [true, true, false]], ["t2", [true, true, true]], ["t3", [true, true, true]]]);
+  const floor = (2.8 * Math.sqrt((2 / 3) * (1 / 3) * (2 / 3))) / 3;
+  assert.ok(Math.abs(minDetectable(same, new Map(same)) - floor) < 1e-9);
+  assert.deepEqual(saturated([same, new Map(same)]), ["t2", "t3"]);
 });

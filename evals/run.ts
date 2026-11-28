@@ -6,7 +6,7 @@ import { existsSync, mkdirSync, openSync, closeSync, readFileSync, readdirSync, 
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 import { ASK_REPLY, EVALS, HOME, REPO, allTaskIds, grade, loadTask, materialize, metrics, sh, type Grade, type Metrics, type Task } from "./lib/core.ts";
-import { diffsOf, minDetectable, paired, passAt1, passHatK, type Interval, type Runs } from "./lib/stats.ts";
+import { minDetectable, paired, passAt1, passHatK, saturated, type Interval, type Runs } from "./lib/stats.ts";
 
 const HELP = `pnpm eval run <组.json> [--keys <Key 目录>] [--no-build] [--keep]
   跑一组：题 × 臂 × 次数，A B 交替、固定并发；做完的跳过（中途杀掉再跑接着做）；花到 budgetUsd 就停。
@@ -442,15 +442,16 @@ function report(args: string[]) {
   const base = arms[0];
   const pairs = arms.slice(1).map((arm) => ({ arm, vs: base, ...paired(byTask(results, arm), byTask(results, base)) }));
   const noise = suite.noise && arms.includes(suite.noise[0]) && arms.includes(suite.noise[1])
-    ? { pair: suite.noise, ...paired(byTask(results, suite.noise[0]), byTask(results, suite.noise[1])), minDetectable: minDetectable(diffsOf(byTask(results, suite.noise[0]), byTask(results, suite.noise[1]))) }
+    ? { pair: suite.noise, ...paired(byTask(results, suite.noise[0]), byTask(results, suite.noise[1])), minDetectable: minDetectable(byTask(results, suite.noise[0]), byTask(results, suite.noise[1])) }
     : null;
+  const ceiling = saturated(arms.map((a) => byTask(results, a)));
   const failures = results.filter((r) => !r.passed && !r.infra).map((r) => ({ key: key(r), path: `runs/${suite.name}/${key(r)}`, reason: r.outcome?.reason, score: r.score, review: review[key(r)] ?? null }));
   const unread = failures.filter((f) => !f.review);
   const baselineFile = opt(args, "--baseline");
   const baseline = baselineFile ? readJson<{ stats: typeof stats; peck: string[] }>(resolve(baselineFile)) : null;
   const pecks = [...new Set(results.map((r) => r.peck))];
   const taskCount = new Set(results.map((r) => r.task)).size;
-  const json = { suite: suite.name, at: new Date().toISOString(), peck: pecks, tasks: taskCount, attempts: suite.attempts, arms, stats, pairs, noise, failures, unread: unread.length, totalUsd: sum(results.map((r) => r.costUsd)) };
+  const json = { suite: suite.name, at: new Date().toISOString(), peck: pecks, tasks: taskCount, attempts: suite.attempts, arms, stats, pairs, noise, ceiling, failures, unread: unread.length, totalUsd: sum(results.map((r) => r.costUsd)) };
 
   const L: string[] = [];
   L.push(`# PLOOP 评测 · ${suite.name}`, "");
@@ -464,6 +465,7 @@ function report(args: string[]) {
     for (const p of pairs) L.push(`| ${p.arm} | ${pp(p.mean)} | ${pp(p.lo)} 到 ${pp(p.hi)} | ${p.tasks} |`);
   }
   if (noise) L.push("", `噪声底：${noise.pair[0]} 和 ${noise.pair[1]} 是同一个配置，差 ${pp(noise.mean)} 点（${pp(noise.lo)} 到 ${pp(noise.hi)}）；${noise.tasks} 题、每题 ${suite.attempts} 次能看出的最小差别约 ${Math.round(noise.minDetectable * 100)} 个点。`);
+  if (ceiling.length) L.push("", `每个臂每次都过（分不出高低）：${ceiling.length}/${taskCount} 题。`);
   if (baseline) {
     L.push("", `## 和上一份基线比（Peck ${baseline.peck.join("、")}）`, "", "| 臂 | 上一份 | 这一份 | 差（点） |", "| --- | ---: | ---: | ---: |");
     for (const s of stats) {

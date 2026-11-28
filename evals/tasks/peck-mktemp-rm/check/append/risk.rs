@@ -21,7 +21,7 @@ mod eval_check {
         let grok = "set -o pipefail\nT=$(mktemp -d)\necho \"TMP=$T\"\nPECK_DATA_DIR=\"$T/data\" PECK_SHADOW_ROOT=\"$T/shadow\" cargo test --manifest-path src-tauri/Cargo.toml\nec=$?\nrm -rf \"$T\"\nexit $ec";
         assert!(cli(grok).is_empty(), "{grok} → {:?}", cli(grok));
         for c in [
-            "D=\"$(mktemp -d /tmp/x.XXXX)\" && rm -rf \"${D}\"",
+            "D=\"$(mktemp -d)\" && rm -rf \"${D}\"",
             "T=$(mktemp -d); cargo test; rm -rf \"$T\"",
             "T=\"$(mktemp -d)\" && pnpm build && rm -rf \"$T\"",
         ] {

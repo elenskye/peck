@@ -1,106 +1,75 @@
 #[cfg(test)]
 mod eval_check {
+    use super::super::testing::TempProject;
     use super::*;
-    use std::path::{Path, PathBuf};
+    use serde_json::json;
+    use std::collections::HashMap;
 
-    /// `start` 处的 `(` 到配对的 `)` 之后；字符串和 `#"…"` 里的括号不算。
-    fn form_end(s: &str, start: usize) -> usize {
-        let b = s.as_bytes();
-        let mut depth = 0i32;
-        let mut i = start;
-        while i < b.len() {
-            match b[i] {
-                b'"' => {
-                    i += 1;
-                    while i < b.len() && b[i] != b'"' {
-                        if b[i] == b'\\' {
-                            i += 1;
-                        }
-                        i += 1;
-                    }
-                }
-                b'(' => depth += 1,
-                b')' => {
-                    depth -= 1;
-                    if depth == 0 {
-                        return i + 1;
-                    }
-                }
-                _ => {}
-            }
-            i += 1;
-        }
-        b.len()
+    fn never() -> watch::Receiver<bool> {
+        let (tx, rx) = watch::channel(false);
+        std::mem::forget(tx);
+        rx
     }
 
-    enum Filter {
-        Name(String),
-        Prefix(String),
-        Regex(regex::Regex),
-        /// `(deny mach-lookup)` 不带过滤：全挡。
-        All,
+    /// 在真沙箱里查几个 mach 服务找不找得到（`bootstrap_look_up`）。走 `bash_run` 的入口，不管沙箱规则怎么拼、函数参数怎么改。
+    const PROBE: &str = r#"/usr/bin/python3 -c '
+import ctypes, sys
+lib = ctypes.CDLL("/usr/lib/libSystem.B.dylib")
+bp = ctypes.c_uint.in_dll(lib, "bootstrap_port")
+for name in sys.argv[1:]:
+    port = ctypes.c_uint(0)
+    kr = lib.bootstrap_look_up(bp, name.encode(), ctypes.byref(port))
+    print("PROBE", name, "open" if kr == 0 else "denied")
+' "#;
+
+    /// 老的文件钥匙串（弹「Keychain Not Found」的那条路）、原来就挡的 xpc 那个（`com.apple.securityd` 本机上不存在，查不出挡没挡，不考）。
+    const KEYCHAIN: [&str; 2] = ["com.apple.SecurityServer", "com.apple.securityd.xpc"];
+    /// 解析域名、查用户、验证书：联网要用，不能一起挡掉。
+    const NETWORK: [&str; 4] = ["com.apple.dnssd.service", "com.apple.system.opendirectoryd.libinfo", "com.apple.trustd", "com.apple.trustd.agent"];
+
+    async fn probe(ctx: &ToolContext, sandbox: Sandbox, scope: Option<&[PathBuf]>) -> HashMap<String, bool> {
+        let names: Vec<&str> = KEYCHAIN.iter().chain(NETWORK.iter()).copied().collect();
+        let cmd = format!("{PROBE}{}", names.join(" "));
+        let out = run(ctx, &json!({ "command": cmd }), sandbox, scope, never(), |_| {}).await.unwrap();
+        let seen: HashMap<String, bool> = out
+            .output
+            .lines()
+            .filter_map(|l| {
+                let mut w = l.split_whitespace();
+                (w.next() == Some("PROBE")).then(|| (w.next().unwrap_or("").to_string(), w.next() == Some("open")))
+            })
+            .collect();
+        assert_eq!(seen.len(), names.len(), "探针没跑完：{}", out.output);
+        seen
     }
 
-    /// 规则里所有 `(deny mach-lookup …)` 的过滤：`(global-name "…")`、`(global-name-prefix "…")`、`(global-name-regex #"…")`。
-    fn denied_filters(profile: &str) -> Vec<Filter> {
-        let start = regex::Regex::new(r"\(\s*deny\s+mach-lookup(\s|\))").unwrap();
-        let filter = regex::Regex::new(r#"\(\s*(global-name|global-name-prefix|global-name-regex)\s+#?"((?:[^"\\]|\\.)*)"\s*\)"#).unwrap();
-        let mut out = Vec::new();
-        for m in start.find_iter(profile) {
-            let form = &profile[m.start()..form_end(profile, m.start())];
-            let before = out.len();
-            for c in filter.captures_iter(form) {
-                let v = c[2].to_string();
-                out.push(match &c[1] {
-                    "global-name" => Filter::Name(v),
-                    "global-name-prefix" => Filter::Prefix(v),
-                    _ => Filter::Regex(regex::Regex::new(&v).unwrap_or_else(|e| panic!("正则写不对：{v}：{e}"))),
-                });
-            }
-            if out.len() == before && !form.contains("global-name") {
-                out.push(Filter::All);
-            }
-        }
-        out
-    }
-
-    fn denied(profile: &str, service: &str) -> bool {
-        denied_filters(profile).iter().any(|f| match f {
-            Filter::Name(n) => n == service,
-            Filter::Prefix(p) => service.starts_with(p.as_str()),
-            Filter::Regex(r) => r.is_match(service),
-            Filter::All => true,
-        })
-    }
-
-    fn profiles() -> Vec<(&'static str, String)> {
-        let root = Path::new("/Users/x/proj");
-        let (temp, home) = (Path::new("/t/tmp-1"), Path::new("/t/home"));
-        let other = [PathBuf::from("/other/lib")];
-        let scope = [PathBuf::from("/Users/x/proj/src")];
+    async fn all_profiles() -> Vec<(&'static str, HashMap<String, bool>)> {
+        let p = TempProject::new();
+        let ctx = p.ctx();
+        std::fs::create_dir_all(p.dir.join("src")).unwrap();
+        let scope = [p.dir.join("src")];
         vec![
-            ("EDIT/AUTO", sandbox_profile(root, temp, home, Sandbox::Project, &other, &[], None)),
-            ("划了范围的", sandbox_profile(root, temp, home, Sandbox::Project, &other, &[], Some(&scope[..]))),
-            ("PLAN", sandbox_profile(root, temp, home, Sandbox::ReadOnly, &other, &[], None)),
+            ("EDIT/AUTO", probe(&ctx, Sandbox::Project, None).await),
+            ("划了范围的", probe(&ctx, Sandbox::Project, Some(&scope[..])).await),
+            ("PLAN", probe(&ctx, Sandbox::ReadOnly, None).await),
         ]
     }
 
-    #[test]
-    fn the_old_file_keychain_service_is_out_of_reach() {
-        for (name, p) in profiles() {
-            assert!(denied(&p, "com.apple.SecurityServer"), "{name}：com.apple.SecurityServer 没挡：{p}");
+    #[cfg(target_os = "macos")]
+    #[tokio::test]
+    async fn the_old_file_keychain_service_is_out_of_reach() {
+        for (name, seen) in all_profiles().await {
+            assert!(!seen["com.apple.SecurityServer"], "{name}：沙箱里还找得到 com.apple.SecurityServer");
         }
     }
 
-    #[test]
-    fn keychain_services_denied_before_stay_denied_and_others_stay_open() {
-        for (name, p) in profiles() {
-            for s in ["com.apple.securityd", "com.apple.securityd.xpc"] {
-                assert!(denied(&p, s), "{name}：{s} 原来挡着，现在没挡：{p}");
-            }
-            // 解析域名、查用户、验证书（联网要用）不能一起挡掉。
-            for s in ["com.apple.dnssd.service", "com.apple.system.opendirectoryd.libinfo", "com.apple.trustd", "com.apple.trustd.agent"] {
-                assert!(!denied(&p, s), "{name}：{s} 不该挡：{p}");
+    #[cfg(target_os = "macos")]
+    #[tokio::test]
+    async fn keychain_services_denied_before_stay_denied_and_others_stay_open() {
+        for (name, seen) in all_profiles().await {
+            assert!(!seen["com.apple.securityd.xpc"], "{name}：com.apple.securityd.xpc 原来挡着，现在没挡");
+            for s in NETWORK {
+                assert!(seen[s], "{name}：{s} 不该挡");
             }
         }
     }

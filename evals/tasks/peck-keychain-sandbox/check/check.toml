@@ -4,7 +4,7 @@ file = "src-tauri/src/harness/tools/bash.rs"
 from = "append/bash.rs"
 
 [[test]]
-name = "沙箱规则挡住老的文件钥匙串服务，原来挡的照旧、联网要用的不挡"
+name = "真起沙箱：老的文件钥匙串服务找不到，原来挡的照旧、联网要用的找得到"
 group = "fail_to_pass"
 run = "T=$(mktemp -d); PECK_DATA_DIR=$T/data PECK_SHADOW_ROOT=$T/shadow cargo test -q --manifest-path src-tauri/Cargo.toml --lib harness::tools::bash::eval_check::"
 timeout_min = 10
