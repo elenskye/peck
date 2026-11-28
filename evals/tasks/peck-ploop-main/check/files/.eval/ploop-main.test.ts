@@ -6,11 +6,12 @@ const caps = (api: boolean) => ({
   streaming: true, reasoningReplay: api, tools: api ? "peck" : "engine", approvals: api ? "live" : "preset", askUser: true, steer: api, interrupt: true,
   resume: true, mcpInject: api, usage: "per_turn", cost: api ? "priced" : "estimated", quota: !api, switchModel: api, needsTty: false,
 });
-const entry = (id: string, group: string, available: boolean, unavailableReason: string | null = null) =>
-  ({ id, group, label: id, provider: id.split(/[:/]/)[1] ?? "x", providerLabel: "x", available, unavailableReason, efforts: [], caps: caps(group === "peck") }) as never;
+// `keyPending`：有的修法给「暂时用不了」的条目加了这个标记（Key 状态还不知道）；起点没有这个字段，多带一个不碍事。
+const entry = (id: string, group: string, available: boolean, unavailableReason: string | null = null, keyPending = false) =>
+  ({ id, group, label: id, provider: id.split(/[:/]/)[1] ?? "x", providerLabel: "x", available, unavailableReason, ...(keyPending ? { keyPending } : {}), efforts: [], caps: caps(group === "peck") }) as never;
 
-const locked = entry("api:anthropic/opus", "peck", false, "钥匙串还没点");
-const loading = entry("api:openai/gpt", "peck", false, "Key 还在读");
+const locked = entry("api:anthropic/opus", "peck", false, "钥匙串还没点", true);
+const loading = entry("api:openai/gpt", "peck", false, "Key 还在读", true);
 const ready = entry("api:deepseek/v4", "peck", true);
 const ready2 = entry("api:moonshot/kimi", "peck", true);
 const cli = entry("cli:codex", "cli", true);

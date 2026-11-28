@@ -98,9 +98,13 @@ function spentByArm(dir: string): Map<string, number> {
   return out;
 }
 
-/** infra：不算模型没做对，自动重跑（最多 2 次）。 */
+/** 被这一次的花费上限截断的（预算快用完时）：不算模型没做对，也不重跑。 */
+const BUDGET_CUT = "预算截断";
+
+/** infra：不算模型没做对，自动重跑（最多 2 次；预算截断的不重跑）。 */
 function infraOf(outcome: Outcome | null, killed: boolean): string | null {
   if (killed) return "到时间没停，杀掉了";
+  if (outcome?.reason === "limit" && /花费到了上限/.test(outcome.error ?? "")) return `${BUDGET_CUT}（$${(outcome.costUsd ?? 0).toFixed(2)}）`;
   if (!outcome) return "peck eval 没写出结果（崩了）";
   if (outcome.reason === "setup") return `没发出去：${outcome.error ?? ""}`;
   if (outcome.reason === "error" && /network|timed? ?out|connection|broken pipe|overloaded|reset|5\d\d|429|断|超时|连不上/i.test(outcome.error ?? "")) return `API：${outcome.error}`;
@@ -185,7 +189,7 @@ async function attempt(ctx: Ctx, task: Task, arm: Arm, n: number, costCap: numbe
       outcome, metrics: metrics(join(dir, "events.jsonl")), grade: g,
       passed: !infra && !!g?.passed, score: g?.score ?? 0, costUsd: outcome?.costUsd ?? 0, infra, retries: k,
     };
-    if (infra && k < 2) {
+    if (infra && k < 2 && !infra.startsWith(BUDGET_CUT)) {
       const keepAs = `${dir}.infra-${k + 1}`;
       rmSync(keepAs, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
       writeJson(join(dir, "infra.json"), result);
@@ -224,12 +228,12 @@ async function runSuite(args: string[]) {
   // A B 交替：第 1 次每题各臂，再第 2 次……
   const queue: [Task, Arm, number][] = [];
   for (let n = 1; n <= suite.attempts; n++) for (const t of tasks) for (const a of arms) queue.push([t, a, n]);
-  // 预算：整组一笔（budgetUsd），几个臂还能合用一笔（budgets）；每次给 peck eval 的上限是剩下的按空位分。
+  // 预算：整组一笔（budgetUsd），几个臂还能合用一笔（budgets）；每次给 peck eval 的上限是剩下的按并发位分
+  // （不按空位分：另一个位在跑别的那笔时，这一次会把这笔剩下的全占走，下一次就当成花完跳过了）。
   const byArm = spentByArm(ctx.runs);
   const sumArms = (names: string[]) => names.reduce((x, n) => x + (byArm.get(n) ?? 0), 0);
   const pools = (suite.budgets ?? []).map((b) => ({ ...b, reserved: 0 }));
   const poolOf = (arm: string) => pools.find((p) => p.arms.includes(arm));
-  const armReserved = new Map<string, number>();
   let spent = sumArms([...byArm.keys()]);
   let reserved = 0;
   let running = 0;
@@ -247,15 +251,15 @@ async function runSuite(args: string[]) {
       const [t, a, n] = next;
       const resultFile = join(ctx.runs, t.id, a.name, String(n), "result.json");
       if (existsSync(resultFile)) { results.push(readJson<Result>(resultFile)); done++; continue; }
-      const free = Math.max(1, suite.concurrency - running);
+      const slots = Math.max(1, suite.concurrency);
       const pool = poolOf(a.name);
-      let cap = a.script ? 0 : (suite.budgetUsd - spent - reserved) / free;
+      let cap = a.script ? 0 : (suite.budgetUsd - spent - reserved) / slots;
       if (!a.script && cap <= 0.001) {
         stopped = `花到预算了（$${spent.toFixed(2)} / $${suite.budgetUsd}）：停在 ${t.id} / ${a.name} / 第 ${n} 次`;
         return;
       }
       if (!a.script && pool) {
-        cap = Math.min(cap, (pool.usd - sumArms(pool.arms) - pool.reserved) / free);
+        cap = Math.min(cap, (pool.usd - sumArms(pool.arms) - pool.reserved) / slots);
         if (cap <= 0.001) {
           const key = pool.arms.join("、");
           if (!exhausted.has(key)) {
@@ -266,22 +270,20 @@ async function runSuite(args: string[]) {
           continue;
         }
       }
-      // 分段的臂：照这个臂已经花的挑一段，上限也不越过这一段。
+      // 分段的臂：照这个臂真花掉的挑一段（不算同时在跑的预留：算了就会提前换到下一段）。
+      // 段的界是软的：同时在跑的几次可能越过一次的钱；整笔的上限照样是硬的。
       let arm = a;
       if (a.stages?.length) {
-        const used = (byArm.get(a.name) ?? 0) + (armReserved.get(a.name) ?? 0);
+        const used = byArm.get(a.name) ?? 0;
         const stage = a.stages.find((x) => x.untilUsd === undefined || x.untilUsd > used + 0.001) ?? a.stages[a.stages.length - 1];
-        if (stage.untilUsd !== undefined) cap = Math.min(cap, stage.untilUsd - used);
         arm = { ...a, ui: { ...a.ui, ploop: { main: stage.main } } };
       }
       running++;
       reserved += cap;
       if (pool) pool.reserved += cap;
-      armReserved.set(a.name, (armReserved.get(a.name) ?? 0) + cap);
       const r = await attempt(ctx, t, arm, n, a.script ? 1 : cap);
       reserved -= cap;
       if (pool) pool.reserved -= cap;
-      armReserved.set(a.name, (armReserved.get(a.name) ?? 0) - cap);
       running--;
       spent += r.costUsd;
       byArm.set(a.name, (byArm.get(a.name) ?? 0) + r.costUsd);

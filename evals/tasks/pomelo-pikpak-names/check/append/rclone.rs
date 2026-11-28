@@ -115,7 +115,8 @@ exit 0
         for verb in ["about", "lsjson", "sync"] {
             assert!(touching.iter().any(|c| c.args.iter().any(|a| a == verb)), "没看到对 PikPak 的 {verb}：{:?}", cs.iter().map(|c| c.args.join(" ")).collect::<Vec<_>>());
         }
-        for c in touching {
+        // 只查碰文件名的（列、传）：`about` 只读用量，编码带不带都一样。
+        for c in touching.into_iter().filter(|c| !c.args.iter().any(|a| a == "about")) {
             // rclone 的先后：连接串和命令行参数 > remote 的环境变量 > 后端的环境变量 > 配置文件。
             let used = flag(&c.args).or_else(|| c.env_remote.clone()).or_else(|| c.env.clone()).or_else(|| config.clone());
             let line = c.args.join(" ");
