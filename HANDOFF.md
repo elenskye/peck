@@ -1,6 +1,6 @@
 # 当前交接
 
-更新：2026-11-28。正式版 **v1.2.1**（已装、已推）。**v1.3.0 在做**（Phase 0–2 做完，Phase 3 校准在跑）：PLOOP 评测基线，Phase 表在 [docs/roadmap.md](./docs/roadmap.md#phase)，各 Phase 状态只看那张表。
+更新：2026-11-28。正式版 **v1.2.1**（已装、已推）。**v1.3.0 在做**（Phase 0–3 做完，Phase 4 等站主批）：PLOOP 评测基线，Phase 表在 [docs/roadmap.md](./docs/roadmap.md#phase)，各 Phase 状态只看那张表。
 
 ## 这一版（1.3.0，进行中）
 
@@ -19,27 +19,29 @@
 
 ### Phase 2 题库（做完）
 
-- **19 题 + 2 道样题**（`pnpm eval list`）：基线 15 道（`regression` 10、`capability` 5），holdout 4 道（`peck-mktemp-bypass`、`peck-commit-echo`、`peck-codex-search-title`、`va-dw-help`，平时不跑）；样题带 tag `sample`，`all` 不选。
-- **来源**：挖历史 14 道（Peck 11、Pomelo 1、visual-atelier 2），起点是真实提交的上一笔，参考答案取那一笔的改动；题面照站主的口气写，`peck-pdf-image-budget` 是任务 186 里的原话。专门考 PLOOP 5 道（`ploop-*`：同一个文件排队、auditor 找埋的 bug、牵连改、先查再改、联网查 Unicode 17）。brief 列的坑里出了题的：无头 Chrome 连弹钥匙串框（`peck-keychain-sandbox`）、删 mktemp 临时目录被当高危（`peck-mktemp-*`）、旧的界面设置迁移（`peck-settings-migration`）；没出题的三样：托盘在后台线程（要 AppHandle）、全量测试在沙箱里卡死（要真的 seatbelt 套 seatbelt）、CLI 后台进程收不干净（要起、杀真进程，按时间判，会时好时坏）。
+- **22 题 + 2 道样题**（`pnpm eval list`；Phase 3 加了 3 道难题、重新分组以后）：基线 18 道（`regression` 15、`capability` 3），holdout 4 道（`peck-mktemp-bypass`、`peck-commit-echo`、`peck-codex-search-title`、`va-dw-help`，平时不跑）；样题带 tag `sample`，`all` 不选。
+- **来源**：挖历史 14 道（Peck 11、Pomelo 1、visual-atelier 2），起点是真实提交的上一笔，参考答案取那一笔的改动；题面照站主的口气写，`peck-pdf-image-budget` 是任务 186 里的原话。专门考 PLOOP 5 道（`ploop-*`：同一个文件排队、auditor 找埋的 bug、牵连改、先查再改、联网查 Unicode 17）。brief 列的坑里出了题的：无头 Chrome 连弹钥匙串框（`peck-keychain-sandbox`）、删 mktemp 临时目录被当高危（`peck-mktemp-*`）、旧的界面设置迁移（`peck-settings-migration`）；没出题的两样：托盘在后台线程（要 AppHandle）、全量测试在沙箱里卡死（要真的 seatbelt 套 seatbelt）。CLI 后台进程收不干净 Phase 3 出了题（`peck-cli-leftovers`）。
 - **三条校验全过**（`pnpm eval check` 21 题都合格：全量跑到最后一题删工作区时撞上一次 ENOTEMPTY，删工作区加了重试，那一题单独重跑过）：换写法的解 16 道是 Codex 写的；`peck-mktemp-rm`、`peck-mktemp-bypass`、`peck-cli-read-approve` 三道 Codex 的写法因为题面没说清（已补题面）或改了函数签名（已在 notes.md 记成限制）没过，换写法是我写的；`pomelo-janitor-noise`、`va-page-order` Codex 和我各写一份。Codex 让题面、测试改了几处：测试多要求了题面没说的情况（删掉）、原来的测试文件被挡着不让加测试（改成判分前盖回原样）。
 - **判分的规矩**（在 evals/README.md）：pass_to_pass 在接 `append` 之前跑；原来的测试文件不挡，原样的放 `check/files/`；版本号文件和锁文件不挡（各仓库的规矩要升版本）；判分时不起浏览器（visual-atelier 的两题只跑 `scheme.test.js`，canvas、mcp、motion 里有的会经 `dw` 起 Chrome）。
 - **耗时**：Peck 的 Rust 题建工作区约 7 秒（`cp -c` 克隆缓存）、编测试约 30 秒；Pomelo 第一次编约 1 分钟。缓存在 `projects/eval/cache/{peck,pomelo,visual-atelier}`。
 - **出题工具**（仓库外 `projects/eval/tools/`，不进仓库）：`codex-alt.ts <题…>` 让 Codex 每题做一次存成 `alt/codex.patch`；`regrade.ts <题> <补丁>` 打补丁判分、打印没过的输出；`mat-task.ts <题> <工作区> [补丁]` 建工作区并接上 append。
 
-### Phase 3 校准（进行中）
+### Phase 3 校准（做完）
 
 - **站主定的**（2026-11-27）：Key 目录站主给了新路径（只在命令行给 `--keys`，不进文件）；不跑 Opus（站主信任它）；基准臂 `ploop-flash` = DeepSeek Flash 主角色 + 站主正式版现在的子代理（worker/explorer Flash、member Sonnet 5.5、searcher Qwen 3.8 Max）；对照臂 `ploop-qwen`（主角色 Qwen4 Max，子代理照基准，先 OpenRouter 花 $10 再换百炼）和 `ploop-flash-nosub`（子代理全关）；噪声臂 `ploop-flash-aa`（和基准一模一样）；Peck 仓库的题 60 轮；holdout 用基准臂跑 3 次。预算：Flash 几个臂合计 $10（基线组 $8.5 + holdout $1.5）、Qwen 臂 $20。
-- **为 Qwen 臂加的**（已提交 `8766a2d`）：Gateway 加 OpenRouter（Chat Completions 的 OpenRouter 方言），模型目录和价格表加 Qwen4 Max（OpenRouter、百炼各一条），设置 → PROVIDERS 多一格 OpenRouter。两条路都用 `live_two_requests` 真跑通过。百炼北京的人民币价 ¥10 / ¥30 取自第三方引的百炼价目（官方页没找到这一行），缓存价按国际站的比例折的。
-- **评测框架补的**：几个臂合用一笔预算（组里的 `budgets`）、一个臂分段换供应商（臂里的 `stages`）、题的轮数上限会关掉「不限轮数」、`pnpm eval regrade` 用存着的 `final.diff` 重新判分（判分改了不用重跑模型）、子代理的 Key 缺了就和正式版一样不派。
-- **试跑**（`calib-trial`，$1.84）：Flash、Opus 各跑 2 题，都过；Peck 的题两边都在 30 轮撞上限（照 Peck 的 CLAUDE.md 去起 `?mock` 截图），所以放到 60 轮。
-- **校准**（组 `v1.3.0-baseline`，$0.70）：基准臂 15 题各 1 次，重判后 14 过。读过的失败：`ploop-audit-ledger` 是判分的错（模型照 Git Plan 升了 `Cargo.toml` 的版本、被 `protect` 挡了）——所有题都不再挡版本号文件，重判后过；`peck-mktemp-rm` 是模型没做完（`review.json` 记了）。`capability` 的几题 Flash 一次就过，等多跑几次看通过率再重新分组。
-- **在跑**：`v1.3.0-noise`（基准臂和噪声臂各 3 次，交替，并发 2），日志 `projects/eval/runs/noise-run.log`。跑完：读失败、写 `review.json`、看噪声底，按通过率给题分组，Phase 3 收尾汇报。
-- Phase 4 用 `evals/suites/v1.3.0-baseline.json`（四个臂，结果和前面共用，做完的跳过）和 `v1.3.0-holdout.json`。
+- **为 Qwen 臂加的**（`8766a2d`）：Gateway 加 OpenRouter，模型目录和价格表加 Qwen4 Max（OpenRouter、百炼各一条），设置 → PROVIDERS 多一格 OpenRouter；两条路都用 `live_two_requests` 真跑通过。百炼北京的人民币价取自第三方引的百炼价目（官方页没找到这一行）。
+- **噪声底**：基准臂和噪声臂在原来 15 题上各跑 3 次：96% 对 100%，按题配对差 −4 点（−11 到 0）；能看出的最小差别约 8 个点（2.8 × 标准误，标准误取实际离散和抽样方差里大的）。15 题里 13 道两臂每次都过，所以站主让先加难题（2026-11-28）。
+- **3 道难题**（`capability`，Flash 基准臂各 3 次，三条校验都过）：`peck-cli-leftovers`（CLI 换了会话丢下的进程，0/3：两次 60 轮都在查资料，一次修法漏了换了会话的）、`web-mdx-source`（engine-web 把 MDX 当 HTML，2/3）、`pomelo-pikpak-names`（rclone 的 PikPak 名字编码，2/3）。换写法的解是 Codex 写的；Codex 那份 leftovers 走的是 macOS 的责任进程，和参考答案不同。
+- **分组**（站主定的线）：基准臂和噪声臂已有的全部尝试，通过率 ≥ 80% 的是 `regression`。4 道每次都过的 `ploop-*` 和 `peck-keychain-sandbox`（5/6）改成 `regression`。
+- **判分修的**：PikPak 的隐藏测试原来要去掉 `| < > " \` 的替身，题面只点名了 `: ? *`，放宽到题面说的（站主定的），存着的重判；keychain 改成真起沙箱查 mach 服务（站主定的）；mktemp 去掉题面没说的写法。判分命令超时就结束、命令退了不再等丢下的进程关管道；隐藏测试起的进程不接管道、收尾在 `Drop` 里；`regrade` 和出题工具用完删工作区。
+- **围栏**（站主定的，`6ac261b`）：加之前有 3 次（各拿到「过」）读了工作区外的真 Peck 仓库、题库里的参考答案和隐藏测试、别的工作区；作废、带围栏重跑。现在 `peck eval` 的命令读不了 `~/Documents`、桌面、下载、Peck 正式版和各家 CLI 的数据（这次的工作区和数据目录例外），读网页、搜索结果挡掉源仓库的 GitHub 用户；跑完再扫，碰了又没被挡住的记成 infra 重跑。用假模型真跑验过：读真仓库、题库、Key 目录、上一层都是 `Operation not permitted`，GitHub 被拒，工作区里 git、cargo、`pnpm check` 照常。Key 目录也改成只走环境变量，已有的 `attempt.json` 里抹掉了。
+- **花费**：Flash 这笔一共 $3.96（校准 $0.70、噪声 $2.47、难题 $0.59、重跑 $0.19），剩 $4.54；Qwen 还没花（除了验接入的约 $0.002）。
+- Phase 4 用 `evals/suites/v1.3.0-baseline.json`（四个臂，结果和前面共用，做完的跳过）和 `v1.3.0-holdout.json`；基准臂 18 题 × 3 次已经齐了。
 
 ### 评测要守的
 
 - 评测代码不改发任务、权限、沙箱的正常路径；正式版界面和行为不变。
-- 每次尝试全新：数据目录、影子仓库、工作区、记忆、设置、对话都是空的；工作区里不能有起点以后的提交（远端、reflog、stash 也不行）。Pomelo、visual-atelier 只 `git archive` / `git clone` 拷出来用。
+- 每次尝试全新：数据目录、影子仓库、工作区、记忆、设置、对话都是空的；工作区里不能有起点以后的提交（远端、reflog、stash 也不行）。Pomelo、visual-atelier 只 `git archive` / `git clone` 拷出来用。模型读不到工作区外的源仓库和题库（围栏，见 `evals/README.md`）。
 - 给模型的那句话前面不加别的话；ASK 自动回「评测中：按你的判断做，不要再问」，卡片和 ASK 各记次数。
 - Key、账号不进任何结果文件；trace 有代码和提示词，只放 `projects/eval/`，不进 Peck 仓库。
 - 看结果不看过程，代码判分优先（模型判分只给代码判不了的，先和人判的对一遍）；失败的那几次要逐个读过程，确认是模型没做对还是题坏了，没读过的分数不算数。
@@ -57,6 +59,7 @@
 ## 留给站主的
 
 - **push** 你做：v1.3.0 的提交都还没推。
+- engine-web 在 `7b130c6` 那版的 `HANDOFF.md` 里写着 Key 文件夹的路径（评测题 `web-mdx-source` 的工作区里读得到；有围栏，文件夹本身读不了）：要不要从 engine-web 的文档里拿掉你定。
 - **Git Plan UPDATE**：装着 1.1.0 的项目在项目设置 → PLUGINS 点 UPDATE 才换成新的 Skill 和问法；不点也能用。
 - 任务 194 的记忆卡片（「Peck 给每条命令的 `$TMPDIR` 跑完就删」）还等你 SAVE / SKIP（没再查过）。
 - **废纸篓**：装包换下来的旧 `Peck.app`，确认不要了自己清空。
@@ -111,4 +114,4 @@
 
 ## 下一步
 
-等 `v1.3.0-noise` 跑完，读失败、给出噪声底，Phase 3 收尾汇报。
+等站主批 Phase 4（Qwen 臂的 $20 大概跑不满 18 题 × 3 次，怎么分站主定）。
