@@ -11,7 +11,7 @@
   ],
   "attempts": 3,
   "concurrency": 2,
-  "budgetUsd": 30.5,
+  "budgetUsd": 35.5,
   "budgets": [
     {
       "arms": [
@@ -25,7 +25,7 @@
       "arms": [
         "ploop-qwen"
       ],
-      "usd": 22
+      "usd": 27
     }
   ],
   "noise": [

@@ -198,11 +198,17 @@ async function attempt(ctx: Ctx, task: Task, arm: Arm, n: number, costCap: numbe
       outcome, metrics: metrics(join(dir, "events.jsonl")), grade: g,
       passed: !infra && !!g?.passed, score: g?.score ?? 0, costUsd: outcome?.costUsd ?? 0, infra, retries: k,
     };
-    if (infra && k < 2 && !infra.startsWith(BUDGET_CUT)) {
-      const keepAs = `${dir}.infra-${k + 1}`;
-      rmSync(keepAs, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+    // infra 的留成 `<第几次>.infra-<k>`（接着上一回的编号，别盖掉：花费照它们算）。预算截断的不写结果、这回不重跑：加了预算再跑会补上。
+    const cut = !!infra?.startsWith(BUDGET_CUT);
+    if (infra && (k < 2 || cut)) {
+      let i = 1;
+      while (existsSync(`${dir}.infra-${i}`)) i++;
       writeJson(join(dir, "infra.json"), result);
-      renameSync(dir, keepAs);
+      renameSync(dir, `${dir}.infra-${i}`);
+      if (cut) {
+        if (!ctx.keep) rmSync(ws, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+        return result;
+      }
       continue;
     }
     writeJson(join(dir, "result.json"), result);
