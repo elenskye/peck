@@ -257,9 +257,6 @@ fn check_url(raw: &str) -> Result<reqwest::Url, String> {
     if url.host_str().is_none_or(|h| h.is_empty()) {
         return Err(format!("网址里没有主机：{raw}"));
     }
-    if crate::eval::url_fenced(url.as_str()) {
-        return Err("评测中不读这个网址。".into());
-    }
     Ok(url)
 }
 

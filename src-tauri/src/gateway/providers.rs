@@ -127,7 +127,7 @@ impl HttpProvider {
         match i.provider.wire {
             Wire::Messages => anthropic::encode(request, &i.model, &i.origin, i.provider.auth == Auth::Adc),
             Wire::Responses => responses::encode(request, &i.model, &i.origin, responses::Dialect::from_catalog(i.provider.dialect.as_deref())),
-            Wire::Chat => chat::encode(request, &i.model, &i.origin, chat::Dialect::from_catalog(i.provider.dialect.as_deref())),
+            Wire::Chat => chat::encode(request, &i.model, &i.origin),
             Wire::Gemini => gemini::encode(request, &i.model, &i.origin),
         }
     }

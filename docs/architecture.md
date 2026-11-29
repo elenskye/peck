@@ -95,7 +95,7 @@
 - **假 Gateway**（`mock.rs`）：照剧本出工具调用的假模型、回放夹具的假引擎（`?mock` 读同一份夹具）。
 - **找 CLI**（`config.rs` 的 `search_path`）：「CLI 目录」→ 站主登录 shell 的 PATH → `~/.local/bin`、Homebrew 等；「CLI 目录」空着时打开 App 在后台从站主 shell 的 PATH 里找引擎最多的目录存下。QUOTA 查 Muse、Grok 的额度也按这份 PATH 找。
 
-### API 八家（`providers.rs` + `convert/{anthropic,responses,chat,gemini}.rs`）
+### API 七家（`providers.rs` + `convert/{anthropic,responses,chat,gemini}.rs`）
 
 Key 从钥匙串取。Gateway 自己不重发，只在错误上标能不能重发（`GatewayError::retryable`：断线、超时、限流、供应商 5xx 能，402 余额不足和请求被拒不能），谁调谁定；错误是一句中文加供应商的说明，不带 Key。思考块只在供应商、线协议、模型都一样时回放。Anthropic 开着思考时带 `thinking.block_binding: {prefix_mismatch_behavior: drop_block}`（beta 头 `BINDING_BETA`；Vertex 上没确认，不带）：对话前缀变了（换版本后工具说明不同、加载 MCP 工具、去掉旧图、压缩）的旧思考块由 API 丢掉，不再整个 400。
 
@@ -105,7 +105,6 @@ Key 从钥匙串取。Gateway 自己不重发，只在错误上标能不能重�
 | OpenAI | Responses | Key | `store:false`；加密思考和 function_call 原样回传 |
 | DeepSeek | Chat Completions | Key | `reasoning_content` 回传 |
 | 阿里云百炼（界面写 Aliyun） | Responses（Qwen 方言） | Key + 地域 | 思考开关是顶层 `enable_thinking`、强度 `reasoning.effort`；不发 `include`；思考流在 `reasoning_text.delta`；新加坡按地域价 |
-| OpenRouter | Chat Completions（OpenRouter 方言） | Key | 思考是 `reasoning: {effort}`（关是 `{enabled: false}`），思考的字和回传都在 `reasoning`；缓存命中在 `prompt_tokens_details.cached_tokens`；价格表里按 `qwen/qwen4-max` 这种全名另记一行 |
 | Gemini | `streamGenerateContent` | Key | thought signature 回放 |
 | Vertex 上的 Claude / Gemini | Messages / 原生 | gcloud ADC | 令牌用 `gcloud auth application-default print-access-token` 取 |
 
@@ -138,10 +137,11 @@ Key 从钥匙串取。Gateway 自己不重发，只在错误上标能不能重�
 
 - **循环**（`loop.rs`，`PeckBackend`，引擎 id `peck`）：问模型 → 跑工具 → 结果放回，直到不再要工具。对话存 `harness_conversations`。
 - **上限**：设置 → GENERAL 能调，5–1000 轮（子代理一样），任务的能关掉不限（`roundsUnlimited`，`round.started` 的上限写 0；靠花费上限和原地打转收尾）：每个任务默认 40（主角色、定时任务都按它）、ONE SHOT 默认 12；子代理每类各自的（设置 → AGENTS，默认 24）。存在 `app_settings` 的 `ui` 那一行（`maxRounds`、`oneshotRounds`、`subagents`），`harness/run.rs` 发任务时读；任务的上限每轮开头再读一次（`rounds_probe`），设置里改了跑着的下一轮就跟着变，子代理、ONE SHOT 按开始时的。
-- **重发**：问模型出了能重发的错（见「API 八家」），等 2、5、15、30、60 秒原样再发，最多 5 次；不算轮数，过程里一行「X 秒后重发（n/5）」，断在半句的那一段收好尾、重发的另起一段；等的时候按停马上停。子代理一样。
+- **重发**：问模型出了能重发的错（见「API 七家」），等 2、5、15、30、60 秒原样再发，最多 5 次；不算轮数，过程里一行「X 秒后重发（n/5）」，断在半句的那一段收好尾、重发的另起一段；等的时候按停马上停。子代理一样。
 - **第几轮**：每问一次模型前发一条 `round.started`（`round`、`max`；子代理的带 `subagentId`），任务头上「第 N/上限 轮」、子代理那一步右边「N/上限 轮」照它画。
 - **一批工具**：一次回答里要的全是只读的（`list_directory`、`read_file`、`search_text`、`find_files`、`load_skill`、`search_tasks`、`web_search`、`web_fetch`、`read_pdf`、`ocr_pdf`、`read_notebook`；`spawn_agent` 也算，它马上回）就同时跑（`tools::PARALLEL_SAFE`），谁先完先报，结果按调用的顺序放回对话；混进改文件、跑命令、MCP 的就按顺序一个一个来。
 - **原地打转**：同一个工具、同样的参数、同样的结果（`ask_user`、`spawn_agent`、`update_plan` 不算），第 3 次在结果后面提醒它换办法（界面一行琥珀提示），第 5 次要它收尾、别再调工具；下一次回答还要工具就不跑，停下写明原因（`limit`）。
+- **动手和收尾的提醒**（`Run::nudge`）：能改文件的一回合（不是 PLAN、ONE SHOT、只读的子代理），轮数过半（不限轮数时第 20 轮）还一处没改，提醒一次「查够了就动手，卡住就说卡在哪」——改过没有看文件工具改的、任务板上派出去的 worker 和 member、和任务开头的快照比（命令改的也算）；主角色离上限还剩 2 轮，提醒一次收尾：不开新改动，留下能编译、原来的测试能过的状态，说清做到哪（站主中途调高上限，到新上限前再提醒）。上限小于 10 的、已经要它收尾的（原地打转、子代理到上限）不提醒，两样赶在同一轮只提醒收尾。提醒在压缩之后才放进对话，界面写一行暗字。系统提示里「知道改哪就动手」「收尾前跑原来的测试、不为了过去删改原来的测试」也只给能改文件的。
 - **花费上限**：这个月（UTC）事件日志里 Peck Loop 和 ONE SHOT 的 `usage.updated` 合计（联网搜索按次、Mathpix 按页的费用也在里面），每次请求前现算；设了上限时没价格的模型不发，供应商没报用量也停；CLI 估的不算。停下是 `turn.completed` 的 `limit` + 原因。
 
 ### 工具（`tools/`）
@@ -373,7 +373,6 @@ IPC 不返回 Key，Key 不进配置、历史和模型上下文。分两包（AI
 | `src-tauri/src/{run,flow,agent,process,mode}.rs` | 在跑的登记和 Peck Loop、CLI 共用的发任务（`claim_run` 占号、`Lifecycle` 前后快照和收尾、`abandon` 占了号出错时放开项目）、任务记录里的计划、找 CLI、进程组、数据目录和模拟 / 真实 |
 | `src-tauri/src/{store,migrations,workspace,snapshot,watch}.rs` | 存储和迁移、项目和校验、快照、忽略规则 |
 | `src-tauri/src/prompts.rs` | 提示词库的增删改查和 IPC（见「数据存放」） |
-| `src-tauri/src/eval.rs`、`evals/` | 评测：`peck eval <attempt.json>` 不起窗口跑一次尝试（走 `start_peck_run`，卡片自动拒、ASK 自动答；围栏 `Fence` 只在这里有，命令的沙箱、读网页、搜索照它挡）；`pnpm eval` 跑一组、判分、报告（见 `evals/README.md`） |
 | `src-tauri/{defaults,integrations,tests/fixtures/gateway}/` | 模型目录、价格表、自带插件（`plugins/`）、插件库的源（`library/`）；状态栏脚本；Gateway 夹具 |
 | `src/App.tsx`、`src/lib/` | 编排和状态；IPC（`ipc.ts`，浏览器里转给 `?mock`）、设置、事件 → 界面（`agentView.ts`） |
 | `src/shell/`、`src/ui.tsx`、`src/app.css` | 三栏外壳和各页；方案里还没有的样式和身份色 |

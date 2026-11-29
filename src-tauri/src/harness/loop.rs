@@ -48,6 +48,12 @@ pub const MIN_ROUNDS: u32 = 5;
 pub const MAX_ROUNDS_CAP: u32 = 1000;
 /// 设置里关了「每个任务最多几轮」（v1.1.12）：不按轮数停。`round.started` 里的上限写 0。
 pub const UNLIMITED_ROUNDS: u32 = u32::MAX;
+/// 查资料太久（v1.3.0）：能改文件的一回合，轮数过半（不限轮数时第 20 轮）还一处没改，提醒一次先动手。
+const IDLE_ROUNDS_UNLIMITED: u32 = 20;
+/// 快到上限（v1.3.0）：主角色还剩这几轮时提醒一次收尾。
+const WRAP_ROUNDS: u32 = 2;
+/// 上限比这小的（测试里的、站主调得很小的）两样都不提醒。
+const NUDGE_MIN_CAP: u32 = 10;
 
 /// 花费上限：这个月已经花了多少，上限多少（美元）。
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -359,6 +365,10 @@ struct Run {
     spin: bool,
     /// 子代理到了轮数上限（v1.1.12）：多给一轮让它按查到的写报告，这一轮再要工具就不跑、停下。
     capped: bool,
+    /// 查资料太久（v1.3.0）：到没到该看一眼改没改文件的那一轮。
+    idle_checked: bool,
+    /// 快到轮数上限（v1.3.0，主角色）：按哪个上限提醒过收尾（站主中途调高了上限，到新的上限前再提醒）。
+    wrap_warned: Option<u32>,
     /// 按需加载（v1.1.4）：用 `tool_search` 加载过的外部 MCP 工具（按加载的顺序），从下一次请求起放进工具列表。
     /// 开头从这个对话的记录里认回来（调过的、加载过的），一个对话里一直留着，缓存不来回变。
     loaded: Vec<String>,
@@ -419,16 +429,23 @@ fn system_prompt(task: &AgentTask, level: PermissionLevel, oneshot: bool, config
          Permission: {mode}\n\
          Deleting files, git push or rewriting history, writing outside the project and changing system settings always need the user's approval; if they say no, find another way or explain.\n\n\
          How to work:\n\
-         - Look before you change: list, search and read the relevant files first.\n\
+         - Look before you change: list, search and read the relevant files first.{act}\n\
          - {edit_line}\n\
          - For multi-step work keep a short checklist with update_plan (one step in_progress at a time).\n\
-         - Checking your work is your job: after you change files, run what the project instructions (AGENTS.md / CLAUDE.md) say to run, or the project's own tests, build or lint, with bash_run. A failing command is evidence, not success: fix the cause and don't claim success while a check fails.\n\
+         - Checking your work is your job: after you change files, run what the project instructions (AGENTS.md / CLAUDE.md) say to run, or the project's own tests, build or lint, with bash_run. A failing command is evidence, not success: fix the cause and don't claim success while a check fails.{keep_tests}\n\
          - Use bash_background for dev servers, watchers and long test suites instead of bash_run, then read their output. When the user wants a dev server to keep looking at (the TERM tab lists it and can stop it), start it with keep=true so it stays up after the task ends.\n\
          - search_tasks finds earlier tasks in this project; <referenced-task> blocks are earlier tasks the user pointed you to.{web_line}\n\
          - When you learn something durable about this project (a convention, a command, a pitfall, a preference the user stated), propose it with memory; the user approves it at the end.{skill_line}\n\
          - Use ask_user only when you cannot continue without the user's decision, and put every question you have now into one call (up to 4).\n\
          - Answer in the user's language (Chinese if they write Chinese), in Markdown, briefly: what you changed, how you checked it, anything left.{extras}{delegate}{brief}",
         root = task.cwd.display(),
+        // 动手、别改坏原来的测试（v1.3.0）：只给能改文件的（PLAN、ONE SHOT、只读的子代理不给）。
+        act = if level != PermissionLevel::Plan && !oneshot { " Once you know what to change, change it instead of reading further." } else { "" },
+        keep_tests = if level != PermissionLevel::Plan && !oneshot {
+            " If you changed files, run the project's existing tests too before you finish, not only ones you added. Never delete, skip or loosen an existing test or assertion to make a check pass unless the user asked for that; if an existing test conflicts with the change, say so."
+        } else {
+            ""
+        },
         edit_line = if super::tools::uses_v4a(&config.model_id) {
             "Edit with apply_patch (V4A patch format, as described in its tool definition); use write_file for full rewrites."
         } else {
@@ -526,6 +543,8 @@ impl Run {
             repeats: Default::default(),
             spin: false,
             capped: false,
+            idle_checked: false,
+            wrap_warned: None,
             loaded: Vec::new(),
             locks: Arc::default(),
             scope: None,
@@ -1118,6 +1137,8 @@ impl Run {
             if let Some(probe) = &self.config.rounds_probe {
                 self.config.max_rounds = probe();
             }
+            // 这一轮要给模型的提醒：压缩完再放进对话（先放会被压缩换掉）。
+            let mut notes: Vec<String> = vec![];
             if round >= self.config.max_rounds {
                 // 子代理到了上限：多给一轮按查到的写报告（不然主角色只拿到一句「到了上限」，白跑）。
                 if self.config.subtask.is_none() || self.capped {
@@ -1129,10 +1150,13 @@ impl Run {
                 }
                 self.capped = true;
                 self.emit(EventBody::Notice { level: NoticeLevel::Info, text: format!("到了 {} 轮的上限，让它按查到的写报告。", self.config.max_rounds) });
-                self.push_user(vec![Part::Text { text: "<peck-note>You have reached your round limit. Do not call any more tools. Write your report now from what you already found: answer what you can, and say plainly what you did not get to check.</peck-note>".into() }]);
+                notes.push("<peck-note>You have reached your round limit. Do not call any more tools. Write your report now from what you already found: answer what you can, and say plainly what you did not get to check.</peck-note>".into());
             }
             if let Some(end) = self.over_budget(round == 0) {
                 return end;
+            }
+            if round > 0 {
+                notes.extend(self.nudge(round).await);
             }
             // 上下文：估一遍；到了压缩线先压；压完还太满才停。工具列表每次现拼（加载了 MCP 工具就多几个）。
             let base_request = self.request_base(names);
@@ -1152,6 +1176,7 @@ impl Run {
                     }
                 }
             }
+            self.push_user(notes.into_iter().map(|text| Part::Text { text }).collect());
             let (_, raw) = self.report_context(names, window);
             self.last_sent = raw;
             round += 1;
@@ -1632,6 +1657,53 @@ impl Run {
             }
             _ => None,
         }
+    }
+
+    /// 这一回合能改文件（不是 PLAN、ONE SHOT 和只读的子代理）。
+    fn can_edit(&self) -> bool {
+        self.level != PermissionLevel::Plan && !self.config.oneshot
+    }
+
+    /// 每一轮前（v1.3.0，PLOOP 的毛病），交回要放进对话的提醒：能改文件的一回合，轮数过半（不限轮数时第 20 轮）还一处没改，
+    /// 提醒一次动手（Flash 会大半轮都在查资料，到上限一处没改）；主角色离上限还剩 2 轮，提醒一次收尾、别留下改了一半编不过的
+    /// （撞上限时会把原来的测试改坏了就交）。上限小于 10 的、已经要它收尾的（原地打转、子代理到上限）都不提醒；
+    /// 两样赶在同一轮（站主中途把上限调小）只提醒收尾。
+    async fn nudge(&mut self, round: u32) -> Vec<String> {
+        let max = self.config.max_rounds;
+        let limited = max != UNLIMITED_ROUNDS;
+        if !self.can_edit() || self.spin || self.capped || (limited && max < NUDGE_MIN_CAP) {
+            return vec![];
+        }
+        if limited && self.config.subtask.is_none() && self.wrap_warned != Some(max) && round + WRAP_ROUNDS >= max {
+            self.wrap_warned = Some(max);
+            self.idle_checked = true;
+            let left = max.saturating_sub(round);
+            self.emit(EventBody::Notice { level: NoticeLevel::Info, text: format!("还剩 {left} 轮到上限，提醒它收尾。") });
+            return vec![format!(
+                "<peck-note>{left} rounds left before this task's round limit. Don't start anything new. Leave the project working: what you changed builds and the project's existing tests still pass (undo a half-finished change rather than leave it broken). Then write your answer: what is done and what is left.</peck-note>"
+            )];
+        }
+        let idle_at = if limited { max / 2 } else { IDLE_ROUNDS_UNLIMITED };
+        if self.idle_checked || round < idle_at {
+            return vec![];
+        }
+        self.idle_checked = true;
+        if self.changed_anything().await {
+            return vec![];
+        }
+        self.emit(EventBody::Notice { level: NoticeLevel::Info, text: format!("第 {round} 轮了还没改文件，提醒它动手。") });
+        vec![format!(
+            "<peck-note>You have spent {round} rounds without changing any file. If the task needs changes and you already know enough, start making them now; if something is blocking you, stop and say what. Don't keep reading or searching for its own sake.</peck-note>"
+        )]
+    }
+
+    /// 这个任务动过文件没有：文件工具改过的、任务板上派出去的 worker 和 member、和任务开头的快照比（命令改的也算，不要 git）。
+    async fn changed_anything(&self) -> bool {
+        if self.board.as_ref().is_some_and(|b| !b.is_empty()) {
+            return true;
+        }
+        let (ctx, run_id) = (self.ctx.clone(), self.task.run_id.clone());
+        tokio::task::spawn_blocking(move || !ctx.diff_summary().is_empty() || crate::snapshot::changed_since_base(&run_id).is_some_and(|c| !c.is_empty())).await.unwrap_or(false)
     }
 
     /// 这一批里没派出去的那一个（被拦了、这一档不能派）：记成已了结，这一批不等它。
@@ -3154,6 +3226,73 @@ mod tests {
         let maxes: Vec<u32> = events.iter().filter_map(|e| match e.body { EventBody::RoundStarted { max, .. } => Some(max), _ => None }).collect();
         assert_eq!(maxes.len(), 4);
         assert_eq!(maxes.last(), Some(&10), "{maxes:?}");
+    }
+
+    /// 查资料太久、快到上限（v1.3.0）：能改文件的任务轮数过半还一处没改，提醒一次动手；主角色还剩 2 轮，提醒一次收尾；
+    /// 改过文件的不提醒动手；PLAN 两样都不提醒。
+    #[tokio::test]
+    async fn long_reading_and_a_near_round_cap_get_one_nudge_each() {
+        let p = TempProject::new();
+        for i in 0..10 {
+            p.write(&format!("f{i}.txt"), "一\n");
+        }
+        let first = |sent: &[ModelRequest], needle: &str| (0..sent.len()).find(|&i| texts(sent, i).contains(needle));
+        for (level, write_first) in [(PermissionLevel::Edit, false), (PermissionLevel::Edit, true), (PermissionLevel::Plan, false)] {
+            let mut script: Vec<ScriptTurn> = (0..10).map(|i| turn("", vec![("read_file", json!({"path": format!("f{i}.txt")}))])).collect();
+            if write_first {
+                script[0] = turn("", vec![("write_file", json!({"path": "new.txt", "content": "新\n"}))]);
+            }
+            let model = Arc::new(ScriptedModel::new("deepseek/deepseek-flash", script, Duration::ZERO));
+            let requests = model.requests.clone();
+            let mut cfg = config(&p, "deepseek/deepseek-flash");
+            cfg.max_rounds = 10;
+            let backend = PeckBackend::new(model, cfg, vec![]);
+            let (outcome, events) = drive(&backend, task(&p, level, "看看这几个文件"), |_| None).await;
+            assert_eq!(outcome.reason, TurnEndReason::Limit, "{:?}", types(&events));
+            let sent = requests.lock().unwrap().clone();
+            assert_eq!(sent.len(), 10);
+            let idle = first(&sent, "rounds without changing any file");
+            let wrap = first(&sent, "rounds left before this task's round limit");
+            match (level, write_first) {
+                (PermissionLevel::Plan, _) => assert_eq!((idle, wrap), (None, None)),
+                (_, true) => assert_eq!((idle, wrap), (None, Some(8)), "改过文件的不提醒动手"),
+                _ => assert_eq!((idle, wrap), (Some(5), Some(8)), "过了第 5 轮、还剩 2 轮时各一次"),
+            }
+            let last = texts(&sent, 9);
+            assert!(last.matches("rounds without changing").count() <= 1 && last.matches("rounds left before").count() <= 1, "各只提醒一次");
+        }
+    }
+
+    /// 已经要它收尾的（原地打转第 5 次）不再提醒动手，免得两句话打架；不限轮数时第 20 轮提醒动手、不提醒收尾。
+    #[tokio::test]
+    async fn no_nudge_after_a_spin_stop_and_round_20_when_unlimited() {
+        let p = TempProject::new();
+        for i in 0..21 {
+            p.write(&format!("f{i}.txt"), "一\n");
+        }
+        let same = || turn("", vec![("read_file", json!({"path": "f0.txt"}))]);
+        let model = Arc::new(ScriptedModel::new("deepseek/deepseek-flash", (0..6).map(|_| same()).collect(), Duration::ZERO));
+        let requests = model.requests.clone();
+        let mut cfg = config(&p, "deepseek/deepseek-flash");
+        cfg.max_rounds = 10;
+        let (outcome, _) = drive(&PeckBackend::new(model, cfg, vec![]), task(&p, PermissionLevel::Edit, "看看"), |_| None).await;
+        assert_eq!(outcome.reason, TurnEndReason::Limit);
+        let sent = requests.lock().unwrap().clone();
+        assert_eq!(sent.len(), 6, "第 5 次一样的结果以后还要工具就停");
+        assert!(texts(&sent, 5).contains("returned this exact result 5 times") && !texts(&sent, 5).contains("rounds without changing"));
+
+        let mut script: Vec<ScriptTurn> = (0..21).map(|i| turn("", vec![("read_file", json!({"path": format!("f{i}.txt")}))])).collect();
+        script.push(turn("看完了。", vec![]));
+        let model = Arc::new(ScriptedModel::new("deepseek/deepseek-flash", script, Duration::ZERO));
+        let requests = model.requests.clone();
+        let mut cfg = config(&p, "deepseek/deepseek-flash");
+        cfg.max_rounds = UNLIMITED_ROUNDS;
+        let (outcome, _) = drive(&PeckBackend::new(model, cfg, vec![]), task(&p, PermissionLevel::Edit, "看看"), |_| None).await;
+        assert_eq!(outcome.reason, TurnEndReason::Done);
+        let sent = requests.lock().unwrap().clone();
+        let first = (0..sent.len()).find(|&i| texts(&sent, i).contains("rounds without changing any file"));
+        assert_eq!(first, Some(20), "第 20 轮以后提醒一次");
+        assert!(!texts(&sent, sent.len() - 1).contains("rounds left before"));
     }
 
     /// 子代理到了轮数上限（v1.1.12）：多给一轮按查到的写报告，报告照样交给主角色；那一轮还要工具就不跑、停下。

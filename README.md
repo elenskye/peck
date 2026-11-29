@@ -1,6 +1,6 @@
 # Peck
 
-只为我、只在我这台 Mac 上跑的个人 Harness：Model Gateway 把各家 API（Anthropic、OpenAI、DeepSeek、Aliyun、OpenRouter、Gemini、Vertex AI）和各家 Coding CLI（Claude Code、Codex、Muse、Grok，各用官方原生接口）接进来。两种干法分开：CLI 引擎整包干，Peck 只当外壳；Peck Loop 是 Peck 自己的循环，带工具箱、上下文管理和联网搜索去改代码，PLOOP 是它的工作方式（一个 API 模型当主角色，能派子代理）。每个任务前后都有快照，说一声就能回到任何一次之前；定时任务也是说一声就设好。
+只为我、只在我这台 Mac 上跑的个人 Harness：Model Gateway 把各家 API（Anthropic、OpenAI、DeepSeek、Aliyun、Gemini、Vertex AI）和各家 Coding CLI（Claude Code、Codex、Muse、Grok，各用官方原生接口）接进来。两种干法分开：CLI 引擎整包干，Peck 只当外壳；Peck Loop 是 Peck 自己的循环，带工具箱、上下文管理和联网搜索去改代码，PLOOP 是它的工作方式（一个 API 模型当主角色，能派子代理）。每个任务前后都有快照，说一声就能回到任何一次之前；定时任务也是说一声就设好。
 
 Tauri 2 + React + TypeScript + Rust + SQLite。当前版本见[开发路线](docs/roadmap.md)，规则和文档分工见 [CLAUDE.md](CLAUDE.md)。
 

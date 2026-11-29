@@ -573,6 +573,11 @@ impl Board {
         self.emit();
     }
 
+    /// 还一个都没派。
+    pub fn is_empty(&self) -> bool {
+        self.items.lock().map(|items| items.is_empty()).unwrap_or(true)
+    }
+
     /// 改一项的状态（开始跑、做完时记时刻）。做完了的不再改回去。
     pub fn set(&self, id: &str, status: BoardStatus) {
         let changed = self

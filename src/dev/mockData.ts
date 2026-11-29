@@ -536,7 +536,6 @@ export const MOCK_API_STATUS: ApiStatus = {
     { id: "openai", name: "OpenAI" },
     { id: "google", name: "Google Gemini" },
     { id: "aliyun", name: "Aliyun" },
-    { id: "openrouter", name: "OpenRouter" },
   ],
   config: { aliyunRegion: "beijing" },
   keys: [
@@ -545,7 +544,6 @@ export const MOCK_API_STATUS: ApiStatus = {
     { providerId: "openai", state: "missing" },
     { providerId: "google", state: "missing" },
     { providerId: "aliyun", state: "missing" },
-    { providerId: "openrouter", state: "missing" },
     { providerId: "tavily", state: "missing" },
     { providerId: "mathpix_id", state: "missing" },
     { providerId: "mathpix_key", state: "missing" },

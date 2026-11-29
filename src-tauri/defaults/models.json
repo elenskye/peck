@@ -45,14 +45,6 @@
       "baseUrl": "https://generativelanguage.googleapis.com/v1beta"
     },
     {
-      "id": "openrouter",
-      "label": "OpenRouter",
-      "wire": "chat",
-      "dialect": "openrouter",
-      "auth": "key",
-      "baseUrl": "https://openrouter.ai/api/v1"
-    },
-    {
       "id": "vertex-anthropic",
       "label": "Vertex AI · Claude",
       "wire": "messages",
@@ -562,27 +554,6 @@
         "input": 0.3,
         "output": 2.5,
         "cacheRead": 0.03
-      }
-    },
-    {
-      "id": "openrouter/qwen/qwen4-max",
-      "provider": "openrouter",
-      "apiModel": "qwen/qwen4-max",
-      "label": "Qwen4 Max",
-      "contextWindow": 1000000,
-      "maxOutput": 131072,
-      "thinking": "switch",
-      "efforts": [
-        "low",
-        "high",
-        "xhigh"
-      ],
-      "tools": true,
-      "vision": true,
-      "price": {
-        "input": 1.5,
-        "output": 4.5,
-        "cacheRead": 0.075
       }
     },
     {

@@ -253,7 +253,6 @@ pub async fn search(backends: &[Backend], q: &Query) -> Result<Found, String> {
     for b in backends {
         match one(b, q).await {
             Ok(mut found) => {
-                found.hits.retain(|h| !crate::eval::url_fenced(&h.url));
                 if !failed.is_empty() {
                     found.notes.insert(0, format!("{}，改用 {} 搜的", failed.join("；"), b.label()));
                 }

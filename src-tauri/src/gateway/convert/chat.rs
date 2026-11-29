@@ -1,9 +1,7 @@
-//! Chat Completions（流式 SSE）：DeepSeek、OpenRouter 用（百炼 v1.1.2 起走 Responses）。
+//! Chat Completions（流式 SSE），现在只有 DeepSeek 用（百炼 v1.1.2 起走 Responses）。
 //!
 //! - DeepSeek：思考开关是 `thinking: {type}`，强度 `reasoning_effort`；调用工具的那一轮里
 //!   `reasoning_content` 要原样放回（来源一样才放）。缓存命中在 `prompt_cache_hit_tokens`。
-//! - OpenRouter（v1.3.0）：思考是 `reasoning: {effort}`（关掉是 `{enabled: false}`），思考的字在 `reasoning`、
-//!   放回也写 `reasoning`；缓存命中在 `prompt_tokens_details.cached_tokens`。
 
 use super::{minus, priced, system_text, WireStream};
 use crate::gateway::catalog::{ModelSpec, Thinking};
@@ -12,32 +10,8 @@ use crate::gateway::{Message, ModelEvent, ModelRequest, ModelResponse, Part, Rol
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
 
-/// 哪一家的写法（模型目录里供应商的 `dialect`）。
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Dialect {
-    DeepSeek,
-    OpenRouter,
-}
-
-impl Dialect {
-    pub fn from_catalog(dialect: Option<&str>) -> Self {
-        match dialect {
-            Some("openrouter") => Self::OpenRouter,
-            _ => Self::DeepSeek,
-        }
-    }
-
-    /// 思考的字放回去时的字段名。
-    fn reasoning_field(self) -> &'static str {
-        match self {
-            Self::DeepSeek => "reasoning_content",
-            Self::OpenRouter => "reasoning",
-        }
-    }
-}
-
 /// 统一的请求 → Chat Completions 的 body。
-pub fn encode(request: &ModelRequest, model: &ModelSpec, origin: &Origin, dialect: Dialect) -> Value {
+pub fn encode(request: &ModelRequest, model: &ModelSpec, origin: &Origin) -> Value {
     let mut messages = Vec::new();
     let system = system_text(request);
     if !system.is_empty() {
@@ -70,7 +44,7 @@ pub fn encode(request: &ModelRequest, model: &ModelSpec, origin: &Origin, dialec
                     messages.push(json!({"role": "user", "content": texts.join("\n\n")}));
                 }
             }
-            Role::Assistant => messages.push(assistant_message(message, origin, dialect)),
+            Role::Assistant => messages.push(assistant_message(message, origin)),
         }
     }
     let mut body = json!({
@@ -93,31 +67,18 @@ pub fn encode(request: &ModelRequest, model: &ModelSpec, origin: &Origin, dialec
         Thinking::Switch => request.thinking,
         Thinking::Never => false,
     };
-    match dialect {
-        Dialect::DeepSeek => {
-            if model.thinking != Thinking::Never {
-                body["thinking"] = json!({"type": if on { "enabled" } else { "disabled" }});
-            }
-            if on {
-                if let Some(effort) = &request.effort {
-                    body["reasoning_effort"] = json!(effort);
-                }
-            }
-        }
-        Dialect::OpenRouter => {
-            if model.thinking != Thinking::Never {
-                body["reasoning"] = match (&request.effort, on) {
-                    (_, false) => json!({"enabled": false}),
-                    (Some(effort), true) => json!({"effort": effort}),
-                    (None, true) => json!({"enabled": true}),
-                };
-            }
+    if model.thinking != Thinking::Never {
+        body["thinking"] = json!({"type": if on { "enabled" } else { "disabled" }});
+    }
+    if on {
+        if let Some(effort) = &request.effort {
+            body["reasoning_effort"] = json!(effort);
         }
     }
     body
 }
 
-fn assistant_message(message: &Message, origin: &Origin, dialect: Dialect) -> Value {
+fn assistant_message(message: &Message, origin: &Origin) -> Value {
     let mut text = String::new();
     let mut reasoning = String::new();
     let mut calls = Vec::new();
@@ -142,7 +103,7 @@ fn assistant_message(message: &Message, origin: &Origin, dialect: Dialect) -> Va
     }
     let mut m = json!({"role": "assistant", "content": text});
     if !reasoning.is_empty() {
-        m[dialect.reasoning_field()] = json!(reasoning);
+        m["reasoning_content"] = json!(reasoning);
     }
     if !calls.is_empty() {
         m["tool_calls"] = Value::Array(calls);
@@ -189,12 +150,9 @@ impl ChatStream {
             return;
         }
         let prompt = u["prompt_tokens"].as_u64();
-        // DeepSeek 报 `prompt_cache_hit_tokens`；OpenAI 兼容的（OpenRouter）报在 `prompt_tokens_details` 里。
-        let hit = u["prompt_cache_hit_tokens"].as_u64().or_else(|| u["prompt_tokens_details"]["cached_tokens"].as_u64());
-        let write = u["prompt_tokens_details"]["cache_write_tokens"].as_u64().filter(|n| *n > 0);
+        let hit = u["prompt_cache_hit_tokens"].as_u64();
         self.usage.cache_read = hit;
-        self.usage.cache_write = write;
-        self.usage.input = u["prompt_cache_miss_tokens"].as_u64().or_else(|| minus(minus(prompt, hit), write));
+        self.usage.input = u["prompt_cache_miss_tokens"].as_u64().or_else(|| minus(prompt, hit));
         self.usage.output = u["completion_tokens"].as_u64();
         self.usage.reasoning = u["completion_tokens_details"]["reasoning_tokens"].as_u64();
     }
@@ -216,7 +174,7 @@ impl WireStream for ChatStream {
         let mut out = Vec::new();
         for choice in data["choices"].as_array().into_iter().flatten() {
             let d = &choice["delta"];
-            if let Some(t) = d["reasoning_content"].as_str().or_else(|| d["reasoning"].as_str()).filter(|t| !t.is_empty()) {
+            if let Some(t) = d["reasoning_content"].as_str().filter(|t| !t.is_empty()) {
                 self.reasoning.push_str(t);
                 out.push(ModelEvent::ReasoningDelta { text: t.into() });
             }
@@ -364,53 +322,13 @@ mod tests {
             max_output_tokens: 500,
             web_search: false,
         };
-        let body = encode(&request, model, &o, Dialect::DeepSeek);
+        let body = encode(&request, model, &o);
         let m = &body["messages"];
         assert_eq!(m[1]["reasoning_content"], "要读");
         assert_eq!(m[1]["tool_calls"][0]["function"]["arguments"], "{\"path\":\"a\"}");
         assert_eq!(m[2], json!({"role": "tool", "tool_call_id": "call_1", "content": "内容"}));
         assert_eq!(body["thinking"], json!({"type": "enabled"}));
         assert_eq!(body["reasoning_effort"], "high");
-    }
-
-    #[test]
-    fn openrouter_reasoning_cache_and_effort() {
-        let o = origin("openrouter", "qwen/qwen4-max");
-        let id = "openrouter/qwen/qwen4-max";
-        let mut s: Box<dyn WireStream> = Box::new(ChatStream::new(o.clone(), Some(id.into())));
-        for line in [
-            json!({"model": "qwen/qwen4-max", "choices": [{"index": 0, "delta": {"role": "assistant", "content": "", "reasoning": "先看看"}}]}),
-            json!({"choices": [{"index": 0, "delta": {"content": "", "tool_calls": [{"index": 0, "id": "call_9", "type": "function", "function": {"name": "read_file", "arguments": "{\"path\":\"a\"}"}}]}, "finish_reason": "tool_calls"}]}),
-            json!({"choices": [], "usage": {"prompt_tokens": 1000, "completion_tokens": 50, "prompt_tokens_details": {"cached_tokens": 800, "cache_write_tokens": 0}, "completion_tokens_details": {"reasoning_tokens": 30}, "cost": 0.0009}}),
-        ] {
-            s.feed(&line);
-        }
-        let r = s.finish().unwrap();
-        assert_eq!((r.usage.input, r.usage.cache_read, r.usage.cache_write, r.usage.output), (Some(200), Some(800), None, Some(50)));
-        assert!(matches!(&r.message.parts[0], Part::Reasoning { text, .. } if text == "先看看"));
-        assert!(r.cost.usd.is_some_and(|c| c > 0.0), "照价格表算得出来：{:?}", r.cost);
-
-        let model = catalog().model(id).unwrap();
-        let mut request = ModelRequest {
-            model: model.id.clone(),
-            system: vec![],
-            messages: vec![Message { role: Role::User, parts: vec![Part::Text { text: "读 a".into() }] }, r.message.clone()],
-            tools: vec![],
-            thinking: true,
-            effort: Some("xhigh".into()),
-            max_output_tokens: 500,
-            web_search: false,
-        };
-        let body = encode(&request, model, &o, Dialect::OpenRouter);
-        assert_eq!(body["model"], "qwen/qwen4-max");
-        assert_eq!(body["reasoning"], json!({"effort": "xhigh"}));
-        assert!(body.get("thinking").is_none() && body.get("reasoning_effort").is_none(), "DeepSeek 的写法不带过去");
-        assert_eq!(body["messages"][1]["reasoning"], "先看看");
-        assert!(body["messages"][1].get("reasoning_content").is_none());
-        request.thinking = false;
-        assert_eq!(encode(&request, model, &o, Dialect::OpenRouter)["reasoning"], json!({"enabled": false}));
-        assert_eq!(Dialect::from_catalog(catalog().provider("openrouter").unwrap().dialect.as_deref()), Dialect::OpenRouter);
-        assert_eq!(Dialect::from_catalog(catalog().provider("deepseek").unwrap().dialect.as_deref()), Dialect::DeepSeek);
     }
 
     #[test]

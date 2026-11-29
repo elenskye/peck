@@ -10,6 +10,10 @@ Peck：只为站主、只在站主这台 Mac 上跑的个人 Harness（Tauri 2 +
 - 非写不可的（确认、错误、空状态）只留一句，越短越好；弹层、卡片里也一样。
 - 改到旧界面时顺手把那里多余的说明删掉。细则见 `docs/design.md`「默认取舍」。
 
+## 不做评测
+
+**Peck 不开发评测框架**（站主 2026-11-29 定）：题库、自动判分、对照臂、跑分报告、Benchmark 都不做，也不提议、不列成候选。Peck 的能力和效果由站主自己用的体感决定：改 PLOOP、提示词、子代理时照「开工前」第 5 条验功能对不对，好不好用站主说了算。v1.3.0 试过一次，记在 `docs/roadmap.md`「不做」。
+
 ## 开工前
 
 1. 读本文件、`docs/roadmap.md`、`HANDOFF.md`；定过的不重复问。
@@ -42,8 +46,7 @@ Peck：只为站主、只在站主这台 Mac 上跑的个人 Harness（Tauri 2 +
 
 每轮提交以后清掉这轮留下的占磁盘的东西（路径相对 `personal-cli-studio/`），在汇报里写腾了多少：
 
-- **每轮清**：评测的临时工作区 `projects/eval/work/_*/`；`peck/src-tauri/target/release`（更新正式版装好以后）；测试项目里的下载缓存（`.npm-cache` 这类）。
-- **版本做完再清**：评测缓存 `projects/eval/cache/`、评测组的工作区 `projects/eval/work/<组>/`、每次尝试的 `data/`（`projects/eval/runs/` 里只留结果、`events.jsonl`、`final.diff`）。
+- **每轮清**：`peck/src-tauri/target/release`（更新正式版装好以后）；测试项目里的下载缓存（`.npm-cache` 这类）；这轮的测试和真跑在临时目录（`$TMPDIR`、会话的临时文件夹）里留下的。
 - **不清**：Peck 的 `src-tauri/target/debug`、`node_modules`（开发要用），`cli/`（装着的 CLI）。
 - 别的会话在用的、不是这边留下的不动；清单外的先问站主。
 
