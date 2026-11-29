@@ -76,4 +76,4 @@
 
 ## 下一步
 
-v1.3.0 做完。下一个版本没定，候选见 roadmap「之后要做的」。
+**v1.4.0**（接 engine-pdf，engine-pdf 跟着收成 1.0）的 Phase 计划写在 roadmap「Phase」，站主看过再从 Phase 1 开工。站主 11-29 在提问里定的都在那一节；Phase 4 打完 `v1.0.0` 要等站主推了 engine-pdf，Phase 5 才能改钉、装正式版。
