@@ -1105,8 +1105,8 @@ dependencies = [
 
 [[package]]
 name = "engine-pdf"
-version = "1.0.0"
-source = "git+https://github.com/elenskye/engine-pdf?tag=v1.0.0#9f5b74882bb348cff1bdbfdb75dd4ff9eaa7af29"
+version = "1.0.1"
+source = "git+https://github.com/elenskye/engine-pdf?tag=v1.0.1#8ae5b12e663b2dd63f183b69cc8932f05972598a"
 dependencies = [
  "engine-core",
  "log",
@@ -3043,7 +3043,7 @@ dependencies = [
 
 [[package]]
 name = "peck"
-version = "1.4.0"
+version = "1.4.1"
 dependencies = [
  "dom_query",
  "dom_smoothie",

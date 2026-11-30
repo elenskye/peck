@@ -1,6 +1,6 @@
 [package]
 name = "peck"
-version = "1.4.0"
+version = "1.4.1"
 description = "Peck — 只在自己 Mac 上用的本地 Coding Agent"
 authors = ["Peck Team"]
 edition = "2021"
@@ -36,7 +36,7 @@ dom_smoothie = "^0.18.2"
 dom_query = { version = "^0.28.0", features = ["markdown"] }
 encoding_rs = "^0.8.44"
 # 读 PDF（v1.4.0）：engine-pdf 的工具包（只读工具 + Mathpix；`fake` 给模拟模式的假 Mathpix）。不开 pdfium。
-engine-pdf = { git = "https://github.com/elenskye/engine-pdf", tag = "v1.0.0", features = ["fake"] }
+engine-pdf = { git = "https://github.com/elenskye/engine-pdf", tag = "v1.0.1", features = ["fake"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 security-framework = "3"
@@ -46,7 +46,7 @@ objc2-foundation = { version = "^0.3.2", default-features = false, features = ["
 
 [dev-dependencies]
 # 测试用引擎现做的样本（mixed、中文、双栏、加密、坏文件……）。
-engine-pdf = { git = "https://github.com/elenskye/engine-pdf", tag = "v1.0.0", features = ["samples"] }
+engine-pdf = { git = "https://github.com/elenskye/engine-pdf", tag = "v1.0.1", features = ["samples"] }
 
 [profile.dev]
 incremental = true
