@@ -1,6 +1,6 @@
 # 当前交接
 
-更新：2026-11-30。正式版 **v1.3.0**（已装，没推）；**v1.4.0** 在做：Phase 1–3 做完（计划在 roadmap「Phase」）。
+更新：2026-11-30。正式版 **v1.3.0**（已装，没推）；**v1.4.0** 在做：Phase 1–4 做完，engine-pdf `v1.0.0` 打了 tag、等你推（计划在 roadmap「Phase」）。
 
 ## 在做（1.4.0）
 
@@ -9,8 +9,9 @@
 - **对照结果**（引擎命令行，和 Peck 同一份工具包、不开 PDFium）：399 页里 398 页逐字一样；不一样的一页是 `garbled-synthetic.pdf`，旧版给了 26 个私用区乱码，引擎认出不可用、标「没有可用的完整文字」并附页图。旧版出图的 29 页里 26 页照样出图，3 页现在认成空白页不出图（照引擎 `decisions/0007`）；有文字层的页现在也附图（同一条，按窗口封顶）。坏文件、加密、不是 PDF 各有一句明确的错。`mixed` 的扫描页本机识别出字（不联网）。
 - **Phase 3 换 Mathpix**：`ocr_pdf` 和 `gateway/mathpix.rs` 删了，换成引擎的 `pdf_mathpix_quote`（免费、本机，能同时跑）和 `pdf_mathpix`。识别照引擎的花钱规矩：先本机报价、照共用账本定要不要问，要问的弹卡片（只有 ALLOW、DENY），DENY 一个请求都不发；ONE SHOT、子代理要问的直接拒。账本正式版用所有 App 共用的那份，开发版、测试、`PECK_DATA_DIR` 记在 Peck 的数据目录下。模拟模式用引擎的 `FakeTransport::echo()`。
 - **按停传到引擎**（Phase 3 顺手补的）：以前一批同时跑的只读工具、单独跑的读取都不看停止信号；现在读 PDF、Mathpix 按停后引擎在下一页停，那一步记「已停止」（110 页的测试 0.25 秒停下）。别的只读工具（读网页、读文件）照旧等它们自己完。
+- **Phase 4（engine-pdf 1.0）**：引擎里转格式失败重试一次、改钉 engine-core `v0.5.0`、文档写明完全体（站主 11-30 定：不冻结接口，之后在使用中维护，总仓库 `decisions/0015`），全量回归和真跑 Mathpix 第 8 页（$0.005）都过，打了 tag `v1.0.0`（详见引擎的 `HANDOFF.md`）。Peck 照旧用 `[patch]` 指本机的引擎，编得过。
 - **新依赖**：`engine-pdf`（git tag `v0.10.0`，开 `fake`；dev 再开 `samples`）。开发时 `Cargo.toml` 末尾的 `[patch."https://github.com/elenskye/engine-pdf"]` 指本机的 engine-pdf；Phase 5 改钉推上去的 `v1.0.0`、删掉这一段才能装正式版。
-- 验过的：后端全量 390 个过（17 个要真跑的照例跳过），`pnpm check` 过；`?mock` 里 PDF 那一步的标题（Read docs/spec.pdf (p. 1–2)）、展开的结果看过，控制台没报错。
+- 验过的：后端全量 389 个过（16 个要真跑的照例跳过；旧 Mathpix 客户端的真跑测试跟着删了），`pnpm check` 过；`?mock` 里 PDF 那一步的标题（Read docs/spec.pdf (p. 1–2)）、Mathpix 的花钱卡片（标题、「一次超过 $0.5」、只有 DENY / ALLOW）看过，控制台没报错。
 
 ## 没验的
 
@@ -82,4 +83,5 @@
 
 ## 下一步
 
-Phase 4（engine-pdf 1.0，在引擎仓库）：转格式重试、审接口、全量回归、文档定稿、打 tag `v1.0.0`，然后等站主推。
+1. 你推 engine-pdf 的 `main` 和 tag `v1.0.0`（Peck 的提交也可以一起推）。
+2. Phase 5：Peck 改钉 `v1.0.0`、删掉 `Cargo.toml` 末尾的 `[patch]`；正式版四个场景（Claude 接管电脑代验，装包时钥匙串框要你点）；升级测试、装正式版；起 Pith、Pomelo 两个会话。
