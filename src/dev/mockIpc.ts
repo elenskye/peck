@@ -1135,6 +1135,8 @@ async function replayAgent(
   const pause = (ms: number) => new Promise((r) => setTimeout(r, ms));
   const state = { answer: "" };
   const denied = new Set<string>();
+  // 被拒时结果里的话按工具说（和后端一样：命令一句、Mathpix 一句）。
+  const toolNames = new Map<string, string>();
   const diffs = new Map<string, FileDiff>();
   let spent = 0;
   let text = "";
@@ -1155,8 +1157,12 @@ async function replayAgent(
       if (run.stopped) break;
       await pause(ev.type.endsWith(".delta") ? 35 : 150);
       if (ev.type === "tool_call.output_delta" && denied.has(ev.callId)) continue;
+      if (ev.type === "tool_call.started") toolNames.set(ev.callId, ev.name);
       if (ev.type === "tool_call.completed" && denied.has(ev.callId)) {
-        send({ ...ev, status: "denied", output: "站主没批这条命令。换个办法，或者说明为什么非这样不可。", exitCode: null });
+        const output = toolNames.get(ev.callId) === "pdf_mathpix"
+          ? "站主没批这次 Mathpix 识别，什么都没上传。换不花钱的做法（pdf_read、pdf_ocr），或问站主。"
+          : "站主没批这条命令。换个办法，或者说明为什么非这样不可。";
+        send({ ...ev, status: "denied", output, exitCode: null });
         continue;
       }
       send(ev);

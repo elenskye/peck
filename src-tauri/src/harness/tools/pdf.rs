@@ -35,6 +35,12 @@ const DEFAULT_IMAGES: usize = 6;
 const TOKENS_PER_IMAGE: u64 = 50_000;
 /// 进度最快多久推一次（文字页一毫秒一页，不必每页一条）。
 const PROGRESS_EVERY: Duration = Duration::from_millis(300);
+/// 页图最长边（照 v1.1.12 起的做法，JPEG）：再大、PNG 容易超过模型服务对单张图的上限。
+const MAX_SIDE: u64 = 1568;
+/// 引擎读的文件最大多少（整份读进内存）。
+const MAX_FILE: u64 = 1 << 30;
+/// Mathpix 的全文最多放多少进结果（再多的在落盘的文件里）。
+const MMD_BYTES: usize = 100 * 1024;
 
 /// 一次最多附几张页图（v1.1.12）：按模型的上下文窗口，每 5 万 token 一张，至少 2 张、最多 20 张——
 /// 100 万的一次给满 20 张，20 万的 4 张；不知道窗口的 6 张。看不了图的模型是 0（由调用方定）。
@@ -59,8 +65,12 @@ fn kit(images: usize) -> Arc<Toolkit<mathpix::Options>> {
             }
             let mut limits = serde_json::Map::new();
             limits.insert("max_images".into(), json!({ "maximum": images }));
+            limits.insert("max_side".into(), json!({ "maximum": MAX_SIDE }));
             let read = Override { defaults: Some(defaults), limits: Some(limits), ..Default::default() };
-            let overrides: Overrides = [(super::PDF_READ.to_string(), read)].into();
+            let mut side = serde_json::Map::new();
+            side.insert("max_side".into(), json!({ "maximum": MAX_SIDE }));
+            let render = Override { limits: Some(side), ..Default::default() };
+            let overrides: Overrides = [(super::PDF_READ.to_string(), read), (super::PDF_RENDER.to_string(), render)].into();
             let kit = engine_pdf::tools::toolkit_with_mathpix(mathpix::Options::default());
             Arc::new(kit.with_overrides(&overrides).expect("pdf_read 的覆盖只收紧上限、改默认值"))
         })
@@ -88,9 +98,24 @@ pub fn resolve(ctx: &ToolContext, raw: &str) -> Result<PathBuf, String> {
 struct PeckFiles<'a>(&'a ToolContext);
 
 impl Files for PeckFiles<'_> {
+    /// 只读普通文件（命名管道这类会卡住读的不读）、不超过 [`MAX_FILE`]、开头 1 KB 里有 `%PDF`（不是 PDF 的不整份读进来）。
     fn read(&self, path: &str) -> Result<Vec<u8>, ToolError> {
+        use std::io::Read;
         let file = resolve(self.0, path).map_err(|e| ToolError::new("file", e, "项目里的文件写相对路径；附的文件、落盘的文件写完整路径。", false))?;
-        std::fs::read(&file).map_err(|_| ToolError::new("file", format!("读不到 {}（不存在或没权限）。", self.0.rel(&file)), "检查路径。", false))
+        let unreadable = || ToolError::new("file", format!("读不到 {}（不存在或没权限）。", self.0.rel(&file)), "检查路径。", false);
+        let meta = std::fs::metadata(&file).map_err(|_| unreadable())?;
+        if !meta.is_file() {
+            return Err(ToolError::new("file", format!("{} 不是普通文件。", self.0.rel(&file)), "换一份 PDF。", false));
+        }
+        if meta.len() > MAX_FILE {
+            return Err(ToolError::new("too_large", format!("{} 超过 1 GB，读不了。", self.0.rel(&file)), "请站主拆小一点再读。", false));
+        }
+        let mut bytes = Vec::with_capacity(meta.len() as usize);
+        std::fs::File::open(&file).and_then(|f| f.take(MAX_FILE).read_to_end(&mut bytes)).map_err(|_| unreadable())?;
+        if !bytes[..bytes.len().min(1024)].windows(4).any(|w| w == b"%PDF") {
+            return Err(ToolError::of("not_pdf"));
+        }
+        Ok(bytes)
     }
 
     fn local_path(&self, path: &str) -> Option<PathBuf> {
@@ -122,6 +147,13 @@ impl Approve for NoApprove {
 pub fn call(ctx: &ToolContext, name: &str, input: &Value, images: usize, cancel: &Cancel, progress: &dyn Fn(String), mathpix: Option<&Mathpix>) -> Result<(String, Vec<ImageInput>), String> {
     let images = images.min(MAX_IMAGES);
     let mut args = input.clone();
+    // 页图照旧是 JPEG、长边不超过 1568（PNG、大图可能超过模型服务对单张图的上限，留在对话里以后每次请求都失败）。
+    if let Some(args) = args.as_object_mut().filter(|_| name == super::PDF_READ || name == super::PDF_RENDER) {
+        if args.get("max_side").and_then(Value::as_u64).is_some_and(|n| n > MAX_SIDE) {
+            args.insert("max_side".into(), json!(MAX_SIDE));
+        }
+        args.insert("format".into(), json!("jpeg"));
+    }
     if let Some(args) = args.as_object_mut().filter(|_| name == super::PDF_READ) {
         // 要得比这个模型能看的多，就照能看的给（不报错，超出的页引擎会写明怎么拿图）。
         if args.get("max_images").and_then(Value::as_u64).is_some_and(|n| n > images as u64) {
@@ -191,6 +223,10 @@ impl Keys for Mathpix {
 /// 花钱的账本：正式版用所有 App 共用的那份（引擎的规矩按它算、也记在那）；开发版、测试、隔离的数据目录记在
 /// Peck 自己的数据目录下（引擎的规矩：App 的开发版和测试不碰共用的账本）。
 fn ledger() -> Ledger {
+    if cfg!(test) {
+        // 测试不看任何真账本（开发版 24 小时真花过 $5 时，「一页不用问」的测试会弹卡片）。
+        return Ledger::Off;
+    }
     if cfg!(debug_assertions) || std::env::var_os("PECK_DATA_DIR").is_some() {
         Ledger::At(crate::mode::app_data_dir())
     } else {
@@ -267,7 +303,22 @@ impl MathpixCall {
         match self.kit.run(self.prepared, &engine) {
             Ok(mut out) => {
                 let usage = real(out.usage.take());
-                (Ok(finish(ctx, super::PDF_MATHPIX, out, false).0), usage)
+                // 引擎的结果里每页只有一段摘要：全文（最多 100KB）也放进来，省模型再读一次文件。
+                let mmd = out.attachments.iter().find(|a| a.filename == "mathpix.mmd").and_then(|a| match &a.content {
+                    AttachmentContent::Bytes(b) => Some(String::from_utf8_lossy(b).into_owned()),
+                    AttachmentContent::TempFile(f) => std::fs::read_to_string(f.path()).ok(),
+                });
+                let kept = out.data["remote_deleted"] == Value::Bool(false);
+                let mut text = finish(ctx, super::PDF_MATHPIX, out, false).0;
+                if let Some(mmd) = mmd.filter(|m| !m.trim().is_empty()) {
+                    let body = super::clip_bytes(mmd.trim(), MMD_BYTES);
+                    let cut = if body.len() < mmd.trim().len() { "\n（超过 100KB，后面截掉了；全文在上面的文件里）" } else { "" };
+                    text.push_str(&format!("\n\n全文（Mathpix Markdown，公式是 LaTeX）：\n\n{body}{cut}"));
+                }
+                if kept {
+                    text.push_str("\n\n（Mathpix 那边的这几页没删成：要删请站主到 Mathpix 的控制台。）");
+                }
+                (Ok(text), usage)
             }
             Err(e) => (Err(failure(&e)), real(e.usage.map(|u| *u))),
         }
@@ -442,6 +493,25 @@ mod tests {
                 let e = read(&ctx, json!({"file": sample.filename()}), 2).unwrap_err();
                 assert!(e.contains(words), "{e}");
             }
+        }
+
+        /// 审查找到的（v1.4.0）：命名管道这类不是普通文件的不读（以前会卡死），不是 PDF 的不整份读进来；页图照旧是 JPEG。
+        #[test]
+        fn odd_files_are_refused_and_page_images_stay_jpeg() {
+            let p = TempProject::new();
+            let ctx = p.ctx();
+            let fifo = p.dir.join("pipe.pdf");
+            assert!(std::process::Command::new("/usr/bin/mkfifo").arg(&fifo).status().unwrap().success());
+            assert!(read(&ctx, json!({"file": "pipe.pdf"}), 2).unwrap_err().contains("不是普通文件"));
+            p.write("notes.pdf", "just text, no header");
+            assert!(read(&ctx, json!({"file": "notes.pdf"}), 2).unwrap_err().contains("不是 PDF"));
+            std::fs::write(p.dir.join("mixed.pdf"), Sample::Mixed.generate().unwrap()).unwrap();
+            let render = |args: Value| call(&ctx, super::super::super::PDF_RENDER, &args, 2, &Cancel::new(), &|_| {}, None);
+            let (_, images) = render(json!({"file": "mixed.pdf", "page": 1, "format": "png", "max_side": 4000})).unwrap();
+            assert_eq!(images.len(), 1);
+            assert_eq!(images[0].media_type, "image/jpeg", "要 PNG 也给 JPEG");
+            let spec = spec(super::super::super::PDF_RENDER, 2).unwrap();
+            assert_eq!(spec.input_schema["properties"]["max_side"]["maximum"], 1568);
         }
 
         /// 看不了图的不画图（模型要了也不给）；能看的照张数给，满了写明；长页的全文落盘、结果里是那里的路径；没读完的写下一次怎么调。

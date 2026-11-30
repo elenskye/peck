@@ -1607,6 +1607,10 @@ impl Run {
             jobs.spawn(async move { (i, read_job(kit, call_id, name, input).await) });
         }
         let mut pictures: Vec<(usize, Vec<crate::gateway::ImageInput>)> = Vec::new();
+        // 报开始、过 Hook 卡片时已经按过停：先起的那几个也要停。
+        if self.ctl.interrupted {
+            let _ = self.cancel_tx.send(true);
+        }
         loop {
             // 站主按停：发停止，读 PDF 这类长的在下一页停（v1.4.0）；别的照旧等它们自己完。
             let joined = tokio::select! {
@@ -2628,6 +2632,10 @@ impl Run {
 
     /// 跑一个看停止信号的工具（v1.4.0 读 PDF、Mathpix）：站主按停就发停止，引擎在下一页（或下一次查 Mathpix）停。
     async fn interruptible<T>(&mut self, job: impl std::future::Future<Output = T>) -> T {
+        // 已经按过停（比如在这一步的 Hook 卡片上）：一开始就发停止。
+        if self.ctl.interrupted {
+            let _ = self.cancel_tx.send(true);
+        }
         tokio::pin!(job);
         loop {
             tokio::select! {
@@ -2644,9 +2652,19 @@ impl Run {
     /// 24 小时合计超过 $5）；要问的弹卡片，站主点了 ALLOW 才上传，DENY 一个请求都不发。ONE SHOT、子代理问不了，直接拒。
     /// 交回的用量（失败了花了的也算）进这个任务的花费；模拟模式不算钱。
     async fn pdf_mathpix(&mut self, call_id: &str, input: &Value) -> (ToolStatus, String, Option<i32>, Vec<crate::gateway::event::FileDiff>) {
+        /// 一次只让一个 `pdf_mathpix` 从报价走到上传完（主角色和几个子代理同时调时，后一个照前一个记上的账判断要不要问）。
+        static ONE_AT_A_TIME: std::sync::LazyLock<tokio::sync::Mutex<()>> = std::sync::LazyLock::new(Default::default);
+        let stopped = (ToolStatus::Cancelled, "已停止，什么都没上传。".to_string(), None, vec![]);
+        if self.ctl.interrupted {
+            return stopped;
+        }
         let Some(mathpix) = tools::pdf::Mathpix::of(&self.config.search) else {
             return (ToolStatus::Denied, "这个任务没有 Mathpix（设置 → PROVIDERS → TOOL KEYS 填两样 Key 才有）。用 pdf_read、pdf_ocr。".into(), None, vec![]);
         };
+        let _turn = self.interruptible(ONE_AT_A_TIME.lock()).await;
+        if self.ctl.interrupted {
+            return stopped;
+        }
         let (ctx, args, m) = (self.ctx.clone(), input.clone(), mathpix.clone());
         let prepared = match tokio::task::spawn_blocking(move || tools::pdf::mathpix_prepare(&ctx, &args, &m)).await {
             Ok(Ok(p)) => p,
@@ -2666,6 +2684,9 @@ impl Run {
         } else {
             prepared
         };
+        if self.ctl.interrupted {
+            return stopped;
+        }
         let (cancel, watcher) = engine_cancel(&self.cancel_rx);
         let (ctx, sink, id) = (self.ctx.clone(), self.sink.clone(), call_id.to_string());
         let job = tokio::task::spawn_blocking(move || {
@@ -5054,7 +5075,7 @@ mod tests {
         assert!(matches!(&last.parts[4], Part::Image { media_type, .. } if media_type == "image/jpeg"));
         assert!(events.iter().any(|e| matches!(&e.body, EventBody::ToolCallOutputDelta { text, .. } if text.contains("已读取第"))), "进度推成输出");
         let ocr = serde_json::to_string(&reqs[2].messages.last().unwrap()).unwrap();
-        assert!(ocr.contains("第 8 页") && ocr.contains("模拟识别"), "{ocr}");
+        assert!(ocr.contains("第 8 页") && ocr.contains("模拟识别") && ocr.contains("全文（Mathpix Markdown"), "{ocr}");
         assert!(!events.iter().any(|e| matches!(&e.body, EventBody::ApprovalRequested { .. })), "一页 $0.005 不到门槛，不问");
         assert!(!events.iter().any(|e| matches!(&e.body, EventBody::UsageUpdated { model: Some(m), .. } if m == "mathpix")), "模拟的不记费用");
         let found = serde_json::to_string(&reqs[3].messages.last().unwrap()).unwrap();
@@ -5118,6 +5139,31 @@ mod tests {
         let (_, events) = drive(&PeckBackend::new(model, cfg, vec![]), task(&p, PermissionLevel::Plan, "识别"), |_| None).await;
         assert!(!events.iter().any(|e| matches!(&e.body, EventBody::ApprovalRequested { .. })));
         assert!(events.iter().any(|e| matches!(&e.body, EventBody::ToolCallCompleted { status: ToolStatus::Denied, output: Some(o), .. } if o.contains("问不了"))));
+    }
+
+
+    /// 审查找到的（v1.4.0）：这一步的 Hook 卡片弹着时站主按停，`pdf_mathpix` 不能接着报价、上传。
+    #[cfg(target_os = "macos")]
+    #[tokio::test]
+    async fn stop_on_a_hook_card_keeps_mathpix_from_uploading() {
+        let p = TempProject::new();
+        std::fs::write(p.dir.join("mixed.pdf"), engine_pdf::samples::Sample::Mixed.generate().unwrap()).unwrap();
+        p.write(".claude/settings.json", &json!({"hooks": {"PreToolUse": [{"matcher": "Read", "hooks": [{"type": "command", "command": "true"}]}]}}).to_string());
+        let model = Arc::new(ScriptedModel::new("deepseek/deepseek-flash", vec![turn("", vec![("pdf_mathpix", json!({"file": "mixed.pdf", "pages": [8]}))]), turn("好。", vec![])], Duration::ZERO));
+        let mut cfg = config(&p, "deepseek/deepseek-flash");
+        cfg.search = search::Keys { mock: true, ..Default::default() };
+        cfg.hooks = Some(Arc::new(super::super::script_hooks::HookSet::load(&p.dir)));
+        let (outcome, events) = drive(&PeckBackend::new(model, cfg, vec![]), task(&p, PermissionLevel::Auto, "识别"), |e| match e {
+            EventBody::ApprovalRequested { title, .. } if title.contains("Hook") => Some(Control::Interrupt),
+            _ => None,
+        })
+        .await;
+        assert_eq!(outcome.reason, TurnEndReason::Interrupted, "{:?}", types(&events));
+        assert!(
+            !events.iter().any(|e| matches!(&e.body, EventBody::ToolCallCompleted { status: ToolStatus::Ok, .. })),
+            "按停以后不该跑成：{:?}",
+            types(&events)
+        );
     }
 
     /// v1.1.11：一次问几个问题（各自的答案逐条送回）、read_file 读图把图附上、每轮发一条 round.started。

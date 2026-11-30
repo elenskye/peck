@@ -1106,6 +1106,7 @@ dependencies = [
 [[package]]
 name = "engine-pdf"
 version = "1.0.0"
+source = "git+https://github.com/elenskye/engine-pdf?tag=v1.0.0#9f5b74882bb348cff1bdbfdb75dd4ff9eaa7af29"
 dependencies = [
  "engine-core",
  "log",

@@ -606,7 +606,7 @@ export function englishTitle(title: string): string {
     if (!m) continue;
     const out = typeof to === "string" ? title.replace(re, to) : to(...m);
     return out
-      .replace(/（第 (.+?) 页）/g, "（p. $1）")
+      .replace(/（第 ([\d–、,\- ]+) 页）/g, "（p. $1）")
       .replace(/（从第 (\d+) 页起）/g, "（from p. $1）")
       .replace(/、/g, ", ").replace(/（/g, " (").replace(/）/g, ")");
   }

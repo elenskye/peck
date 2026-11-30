@@ -1,29 +1,29 @@
 # 当前交接
 
-更新：2026-11-30。正式版 **v1.3.0**（已装，没推）；**v1.4.0** 在做：Phase 1–4 做完，engine-pdf `v1.0.0` 打了 tag、等你推（计划在 roadmap「Phase」）。
+更新：2026-11-30。正式版 **v1.4.0**（已装，没推）。Phase 6（Pith、Pomelo 改钉 engine-pdf `v1.0.0`）在它们各自的会话里做。
 
-## 在做（1.4.0）
+## 这一版（1.4.0）
 
-- **Phase 1 对照基线**：engine-pdf 改钉 engine-core `v0.5.0`（engine-pdf `20f0152`，`check.sh` 过）。旧 `read_pdf` 的输出（照原样跑它的 JXA）存在 engine-pdf 的 `local/runs/v1.0.0/peck-baseline/`：引擎样本 14 份 + `local/pdf` 10 份 + `local/scans` 8 份，共 399 页。
-- **Phase 2 换读取**：`read_pdf` 和 JXA 删了，换成 engine-pdf 的 8 个只读工具（`pdf.rs` 只接线：读文件照 `read_file` 的边界、页图按窗口、附件落盘、进度推成这一步的输出、按停在下一页停）；子代理各类、ONE SHOT、Hook 名（都算 `Read`）、一批同时跑、`web_fetch` 拿到的 PDF 都跟着换；`ocr_pdf` 的拆页、数页改用引擎（Phase 3 整个换）。界面的步骤标题加了 PDF 那几种的英文（`agentView.ts`）。
-- **对照结果**（引擎命令行，和 Peck 同一份工具包、不开 PDFium）：399 页里 398 页逐字一样；不一样的一页是 `garbled-synthetic.pdf`，旧版给了 26 个私用区乱码，引擎认出不可用、标「没有可用的完整文字」并附页图。旧版出图的 29 页里 26 页照样出图，3 页现在认成空白页不出图（照引擎 `decisions/0007`）；有文字层的页现在也附图（同一条，按窗口封顶）。坏文件、加密、不是 PDF 各有一句明确的错。`mixed` 的扫描页本机识别出字（不联网）。
-- **Phase 3 换 Mathpix**：`ocr_pdf` 和 `gateway/mathpix.rs` 删了，换成引擎的 `pdf_mathpix_quote`（免费、本机，能同时跑）和 `pdf_mathpix`。识别照引擎的花钱规矩：先本机报价、照共用账本定要不要问，要问的弹卡片（只有 ALLOW、DENY），DENY 一个请求都不发；ONE SHOT、子代理要问的直接拒。账本正式版用所有 App 共用的那份，开发版、测试、`PECK_DATA_DIR` 记在 Peck 的数据目录下。模拟模式用引擎的 `FakeTransport::echo()`。
-- **按停传到引擎**（Phase 3 顺手补的）：以前一批同时跑的只读工具、单独跑的读取都不看停止信号；现在读 PDF、Mathpix 按停后引擎在下一页停，那一步记「已停止」（110 页的测试 0.25 秒停下）。别的只读工具（读网页、读文件）照旧等它们自己完。
-- **Phase 4（engine-pdf 1.0）**：引擎里转格式失败重试一次、改钉 engine-core `v0.5.0`、文档写明完全体（站主 11-30 定：不冻结接口，之后在使用中维护，总仓库 `decisions/0015`），全量回归和真跑 Mathpix 第 8 页（$0.005）都过，打了 tag `v1.0.0`（详见引擎的 `HANDOFF.md`）。Peck 照旧用 `[patch]` 指本机的引擎，编得过。
-- **新依赖**：`engine-pdf`（git tag `v0.10.0`，开 `fake`；dev 再开 `samples`）。开发时 `Cargo.toml` 末尾的 `[patch."https://github.com/elenskye/engine-pdf"]` 指本机的 engine-pdf；Phase 5 改钉推上去的 `v1.0.0`、删掉这一段才能装正式版。
-- 验过的：后端全量 389 个过（16 个要真跑的照例跳过；旧 Mathpix 客户端的真跑测试跟着删了），`pnpm check` 过；`?mock` 里 PDF 那一步的标题（Read docs/spec.pdf (p. 1–2)）、Mathpix 的花钱卡片（标题、「一次超过 $0.5」、只有 DENY / ALLOW）看过，控制台没报错。
+- **读 PDF 换成 engine-pdf**（`harness/tools/pdf.rs` 只接线）：`read_pdf`、`ocr_pdf`、JXA、`gateway/mathpix.rs` 都删了，换成引擎的 8 个只读工具和 `pdf_mathpix_quote`、`pdf_mathpix`，工具名、说明（中文原文）、结果都是引擎的。读文件照 `read_file` 的边界，只读普通文件、不超过 1 GB、开头要有 `%PDF`；页图只给能看图的模型、张数按窗口、固定 JPEG 长边 1568；长页全文、表格这类附件落盘、结果里换成路径；进度推成这一步的输出。钉 engine-pdf `v1.0.0`（开 `fake`；dev 再开 `samples`）。
+- **Mathpix 照引擎的花钱规矩**：先本机报价、照所有 App 共用的账本定要不要问（一次超过 $0.5、算不出、或 24 小时合计超过 $5），要问的弹卡片（只有 ALLOW、DENY），DENY 一个请求都不发；ONE SHOT、子代理要问的直接拒。一次只跑一个（几个子代理同时调时，后一个照前一个记上的账判断）。结果里放全文（最多 100KB），Mathpix 那边没删成的写一句。正式版用共用账本，开发版、`PECK_DATA_DIR` 记在 Peck 的数据目录下，测试不看账本。
+- **按停传到引擎**：读 PDF、Mathpix 跑着时、或在这一步的 Hook 卡片上按停，引擎在下一页停、不再上传，那一步记「已停止」。别的只读工具（读网页、读文件）照旧等它们自己完。
+- **对照**（Phase 1、2，引擎命令行对旧 JXA）：399 页里 398 页逐字一样；不同的一页旧版给乱码、引擎标没有可用文字并附页图。旧版出图的扫描页新版照样出图，空白页不出；有文字层的页现在也附图（引擎 `decisions/0007`，按窗口封顶）。
+- **两份只读审查**（Rust、前端）找到的都修了：Hook 卡片上按停后 Mathpix 照样上传（加了测试，没修时这个测试会失败）、Mathpix 那边没删成没提示、读文件不查类型和大小（命名管道会卡死）、页图能要 PNG 和 4096 像素、几个子代理同时识别能越过 24 小时 $5、识别结果只有每页摘要、`?mock` 里 Mathpix 卡片 DENY 后的话、「（第…页）」的英文替换太宽。
+- **正式版验收**（Claude 接管电脑，DeepSeek V4.1 Flash，任务 198–200，`tester` 项目的 `pdf/`）：读 `mixed` 第 1–5 页和一篇 8 页的知网论文，回答按物理页引用（第 1 页内容提要、第 2 页研究假设），附了页图（`mixed` 4 张、空白页不附），模型对照页图指出本机识别丢了「的」；扫描页 `pdf_ocr` 出字、空白页标空白；110 页全选识别弹卡片「第 1–110 页 · $0.550」「一次超过 $0.5」、只有 DENY / ALLOW，点 DENY 后什么都没上传、账本没有新内容；第 8 页 $0.005 不弹卡片直接识别、结果标第 8 页、共用账本记成 Peck；坏文件、加密文件各一句看得懂的提示；采样 3 分钟，读 PDF 时 Peck 没起 `osascript`。断网那条站主 11-30 定不测。主角色验完换回了 Claude Opus 5.5（XHIGH）。
+- 验过的：后端全量 391 个过（16 个要真跑的照例跳过），`pnpm check`、`pnpm build` 过；升级测试过（schema 12 不变，任务、事件、对话行数一样）；`otool -L` 看到链着 PDFKit、Vision。
 
 ## 没验的
 
 - 正式版窗口里没点：Git Plan 多仓库的两行 recap、AUTO 下提交不弹卡片、WebKit 渲染；真中文输入法下的 `/` 弹层和占位、从访达拖图、`+` 的系统选窗。
 - 真模型：PLOOP 在 AUTO 下自己 `git commit`、Git Plan 多仓库的问法、CLI 的多仓库提交；照不照五栏写交接摘要；动手和收尾的提醒只有假模型的测试。
 - 进程清理只在 Claude Code 上真跑过，Codex、Muse、Grok 没有。
-- Gemini 原生搜索、Vertex、百炼新加坡、Mathpix、通知横幅。
-- 读 PDF（v1.4.0）：真模型还没用过 `pdf_*` 工具、真 Mathpix 没跑过（Phase 5 真跑）；正式版窗口里没读过 PDF、没见过花钱的卡片（`?mock` 里看过）。
+- Gemini 原生搜索、Vertex、百炼新加坡、通知横幅。
+- 读 PDF（v1.4.0）：只用 DeepSeek V4.1 Flash 真跑过；子代理碰到要问的 Mathpix、定时任务碰到 Mathpix 卡片、按停在真窗口里，都只有测试。
 
 ## 留给站主的
 
-- **push** 你做：v1.3.0 的提交都还没推。
+- **push** 你做：v1.4.0 Phase 5 的提交还没推。
+- `projects/tester/pdf/` 是这次验收用的五份 PDF（含一篇知网论文的副本），你想在正式版里自己过一眼可以用；不要了直接删。
 - engine-web 的 `HANDOFF.md`「真跑」那段写着 Key 文件夹的路径（Peck 没用到 engine-web，这边只读）：要不要拿掉你定。
 - **Git Plan UPDATE**：装着 1.1.0 的项目在项目设置 → PLUGINS 点 UPDATE 才换成新的 Skill 和问法；不点也能用。
 - 任务 194 的记忆卡片（「Peck 给每条命令的 `$TMPDIR` 跑完就删」）还等你 SAVE / SKIP（没再查过）。
@@ -61,6 +61,11 @@
 | 读 PDF 的工具从 1 个变成 8 个，每次请求的工具定义多了约 4 千字符（1–2 千 token，说明是引擎的中文原文） | 用一阵看要不要只在项目里有 PDF 时才给 |
 | 加了密码的 PDF 读不了：Peck 不收 PDF 的密码 | 记着 |
 | 进程里第一次本机识别（`pdf_ocr`、扫描页上的 `pdf_find`）要等识别模型加载 16–33 秒（系统的） | 记着 |
+| 读 PDF 的引擎在 Peck 进程里调 PDFKit：坏的或恶意的 PDF 让 PDFKit 崩掉时整个 App 跟着崩（以前 JXA 在子进程里） | 真碰到再看 |
+| 加了密码的 PDF：引擎让模型「请用户提供打开密码」，可 Peck 没有交密码的地方 | 读不了，让站主自己导出无密码副本 |
+| 项目 Hook 的 matcher 写成 `read_pdf`、`ocr_pdf` 的不再匹配（映射成 `Read` 的还能用）；`tool_input` 里是 `file` 不是 `path` | 改 matcher |
+| Mathpix 的公式现在是 `\( \)`、`\[ \]`（Mathpix 默认），以前是 `$`、`$$` | 模型都认得 |
+| 定时任务碰到要问的 Mathpix 会停在卡片上等人点 | 先手动发一次 |
 | 「还一处没改」按整个任务算（文件工具、派出去的 worker 和 member、和任务开头的快照比）：前几回合改过的，这一回合不再提醒；只改了其他文件夹的看不出动过，会多提醒一次 | 记着 |
 
 ## 视觉基线要补的
@@ -83,5 +88,4 @@
 
 ## 下一步
 
-1. 你推 engine-pdf 的 `main` 和 tag `v1.0.0`（Peck 的提交也可以一起推）。
-2. Phase 5：Peck 改钉 `v1.0.0`、删掉 `Cargo.toml` 末尾的 `[patch]`；正式版四个场景（Claude 接管电脑代验，装包时钥匙串框要你点）；升级测试、装正式版；起 Pith、Pomelo 两个会话。
+v1.4.0 做完。Phase 6 在 Pith、Pomelo 各自的会话里做（改钉 engine-pdf `v1.0.0`、回归、装正式版、代验引擎用户验收清单 v0.8.0、v0.9.0），回报后本会话核对、把引擎的清单勾完、版本表 v1.0.0 改成三家都钉了。下一个版本没定，候选见 roadmap「之后要做的」。
