@@ -550,6 +550,15 @@ const TITLE_RULES: Array<[RegExp, string | ((...m: string[]) => string)]> = [
   [/^搜旧任务「(.*)」$/s, "Recall past tasks “$1”"],
   [/^看最近的任务$/, "Recall recent tasks"],
   [/^看 项目根目录$/, "List project root"],
+  // 读 PDF（v1.4.0，engine-pdf 的工具）
+  [/^看 (.*) 的信息$/s, "PDF info $1"],
+  [/^看 (.*) 第 (\d+) 页的图$/s, "Render $1 page $2"],
+  [/^看 (.*) 第 (\d+) 页的标注$/s, "Annotations $1 page $2"],
+  [/^看 (.*) 的目录$/s, "Outline $1"],
+  [/^看 (.*) 的表单$/s, "Form fields $1"],
+  [/^在 (.*) 里找「(.*)」$/s, "Find “$2” in $1"],
+  [/^识别 (.*)$/s, "OCR $1"],
+  [/^用 Mathpix 识别 (.*)$/s, "Mathpix OCR $1"],
   [/^看 (.*)$/s, "List $1"],
   [/^读 Skill (\S+) 的 (.*)$/s, "Read skill $1 · $2"],
   [/^读 Skill (.*)$/s, "Read skill $1"],
@@ -595,7 +604,10 @@ export function englishTitle(title: string): string {
     const m = title.match(re);
     if (!m) continue;
     const out = typeof to === "string" ? title.replace(re, to) : to(...m);
-    return out.replace(/、/g, ", ").replace(/（/g, " (").replace(/）/g, ")");
+    return out
+      .replace(/（第 (.+?) 页）/g, "（p. $1）")
+      .replace(/（从第 (\d+) 页起）/g, "（from p. $1）")
+      .replace(/、/g, ", ").replace(/（/g, " (").replace(/）/g, ")");
   }
   return title;
 }

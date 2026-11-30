@@ -84,7 +84,7 @@ PECK_DATA_DIR=$T/data PECK_SHADOW_ROOT=$T/shadow \
 - **每次用新的临时目录**，不碰正式数据（模拟授权次数记在数据目录里，重复用会失败）。
 - **测试撞号**：任务前快照的登记表、Gateway 的控制表都是整个进程共用、按任务号存的，每个临时库的任务号都从 `run-105` 开始：会发任务的测试先 `create_run` 占一个大号，各测试不一样，新测试先 `grep -rn create_run src-tauri/src` 挑一个没用过的。
 - 要 git 仓库的测试（`git_commit`、收尾 Hook）用 `harness::git::testing` 起临时仓库（自己配 `user.name`，不碰站主的 git 配置）。
-- Peck Loop 的测试用假模型（`ScriptedModel`）跑完整的循环（大多在 `harness::r#loop` 里；CLI 的脚本 Hook 用 `gateway::runner` 里的假 CLI 跑一整个任务；读 PDF 的测试用 `cupsfilter` 现做一份 PDF；会派子代理的测试各用自己的 `run_id`，子代理的控制通道按任务号登记），外部 MCP 用 sh 写的假服务器。快照回退、定时任务的工具用 `harness::extras::testing` 搭的带快照的假项目，Peck Loop 和本机 MCP 两边各走一遍。沙箱、Quick Look、AppKit 那几项只在 macOS 上编进来。
+- Peck Loop 的测试用假模型（`ScriptedModel`）跑完整的循环（大多在 `harness::r#loop` 里；CLI 的脚本 Hook 用 `gateway::runner` 里的假 CLI 跑一整个任务；读 PDF 的测试用 engine-pdf 的样本（dev 开 `samples`：`mixed`、中文、双栏、加密、坏文件）现做，长页用 `cupsfilter`；会派子代理的测试各用自己的 `run_id`，子代理的控制通道按任务号登记），外部 MCP 用 sh 写的假服务器。快照回退、定时任务的工具用 `harness::extras::testing` 搭的带快照的假项目，Peck Loop 和本机 MCP 两边各走一遍。沙箱、Quick Look、AppKit 那几项只在 macOS 上编进来。
 - 不用 `| tail` 截输出（会吞掉退出码）；要短就加 `-q`。
 - 终端的测试会真的起一次站主的交互式登录 shell 读环境，慢几秒。夹具通过不等于真实账号通过。
 

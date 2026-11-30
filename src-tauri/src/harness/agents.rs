@@ -97,14 +97,18 @@ impl Kind {
     /// 它的工具（再按模型挑联网搜索、按项目关掉的插件滤一遍，在循环里做）。
     pub fn tools(self) -> Vec<&'static str> {
         use super::tools::*;
-        match self {
-            // 读 PDF、Notebook（v1.1.4）各类都有；`ocr_pdf` 没填 Mathpix 的 Key 时在循环里去掉。
-            Kind::Explorer | Kind::Auditor => vec![LIST_DIRECTORY, READ_FILE, SEARCH_TEXT, FIND_FILES, BASH_RUN, SEARCH_TASKS, READ_PDF, OCR_PDF, READ_NOTEBOOK],
-            Kind::Searcher => vec![WEB_SEARCH, WEB_FETCH, BASH_RUN, READ_FILE, READ_PDF, OCR_PDF],
-            Kind::Worker => vec![LIST_DIRECTORY, READ_FILE, SEARCH_TEXT, FIND_FILES, WRITE_FILE, WRITE_PATCH, BASH_RUN, BASH_BACKGROUND, SEARCH_TASKS, READ_PDF, OCR_PDF, READ_NOTEBOOK],
+        let mut names = match self {
+            Kind::Explorer | Kind::Auditor => vec![LIST_DIRECTORY, READ_FILE, SEARCH_TEXT, FIND_FILES, BASH_RUN, SEARCH_TASKS, READ_NOTEBOOK],
+            Kind::Searcher => vec![WEB_SEARCH, WEB_FETCH, BASH_RUN, READ_FILE],
+            Kind::Worker => vec![LIST_DIRECTORY, READ_FILE, SEARCH_TEXT, FIND_FILES, WRITE_FILE, WRITE_PATCH, BASH_RUN, BASH_BACKGROUND, SEARCH_TASKS, READ_NOTEBOOK],
             // 和主角色一样（联网搜索、读 Skill、派 explorer / searcher、MCP 在循环里按情况加）；不问站主、不写清单和记忆。
-            Kind::Member => vec![LIST_DIRECTORY, READ_FILE, SEARCH_TEXT, FIND_FILES, WRITE_FILE, WRITE_PATCH, BASH_RUN, BASH_BACKGROUND, SEARCH_TASKS, SCREENSHOT_APP, SCREENSHOT_PAGE, WEB_FETCH, READ_PDF, OCR_PDF, READ_NOTEBOOK],
-        }
+            Kind::Member => vec![LIST_DIRECTORY, READ_FILE, SEARCH_TEXT, FIND_FILES, WRITE_FILE, WRITE_PATCH, BASH_RUN, BASH_BACKGROUND, SEARCH_TASKS, SCREENSHOT_APP, SCREENSHOT_PAGE, WEB_FETCH, READ_NOTEBOOK],
+        };
+        // 读 PDF（v1.4.0，engine-pdf 的只读工具）各类都有；`ocr_pdf` 没填 Mathpix 的 Key 时在循环里去掉，`pdf_render`
+        // 看不了图的模型没有（`for_model`）。
+        names.extend(PDF_TOOLS);
+        names.push(OCR_PDF);
+        names
     }
 
     /// 系统提示末尾的那一段（英文，给模型看）。

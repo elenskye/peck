@@ -1,14 +1,14 @@
 # 当前交接
 
-更新：2026-11-29。正式版 **v1.3.0**（已装，没推）。
+更新：2026-11-30。正式版 **v1.3.0**（已装，没推）；**v1.4.0** 在做：Phase 1、2 做完（计划在 roadmap「Phase」）。
 
-## 这一版（1.3.0）
+## 在做（1.4.0）
 
-- **交接摘要**：写摘要的要求改成固定五栏（`## 目标` `## 已定的决策` `## 踩过的坑` `## 文件现在的状态` `## 下一步`，栏名照写、内容用站主的语言）；站主说过的话（含 ASK 的回答）压几次都带着（见 architecture「上下文」）。
-- **PLOOP 动手和收尾的提醒**（站主 2026-11-29 定）：能改文件的一回合，轮数过半（不限轮数时第 20 轮）还一处没改，提醒一次动手；主角色离上限还剩 2 轮，提醒一次收尾；系统提示加了「知道改哪就动手」「收尾前跑原来的测试、不为了过去删改原来的测试」（见 architecture「Peck Loop」）。
-- **Qwen4 Max**：模型目录和价格表加百炼的一条（北京的人民币价取自第三方引的百炼价目，官方页没找到这一行），`live_two_requests` 真跑通过。
-- **评测框架删了**（站主 2026-11-29 定）：`evals/`、`peck eval`、命令沙箱和读网页的围栏、为它加的 OpenRouter 都去掉了，仓库外的 `projects/eval/` 和临时目录里留下的也清了；记录在 roadmap「不做」，规则在 `CLAUDE.md`「不做评测」。git 历史里还有（已推的不改）。
-- 验过的：后端全量 389 个过（17 个要真跑的照例跳过），`pnpm check`、打包时的 `pnpm build` 过；`?mock` 设置 → PROVIDERS 只剩五家；Rust、前端各一个只读子代理审过，Rust 那份找到的 5 处都修了（提醒会被同一轮的压缩冲掉、和原地打转的收尾打架、命令改的文件认不出、每回合开头多跑一次 git status、只读的运行也拿到新提示词）；升级测试过（schema 12 不变，18 张表行数打开前后一样）。
+- **Phase 1 对照基线**：engine-pdf 改钉 engine-core `v0.5.0`（engine-pdf `20f0152`，`check.sh` 过）。旧 `read_pdf` 的输出（照原样跑它的 JXA）存在 engine-pdf 的 `local/runs/v1.0.0/peck-baseline/`：引擎样本 14 份 + `local/pdf` 10 份 + `local/scans` 8 份，共 399 页。
+- **Phase 2 换读取**：`read_pdf` 和 JXA 删了，换成 engine-pdf 的 8 个只读工具（`pdf.rs` 只接线：读文件照 `read_file` 的边界、页图按窗口、附件落盘、进度推成这一步的输出、按停在下一页停）；子代理各类、ONE SHOT、Hook 名（都算 `Read`）、一批同时跑、`web_fetch` 拿到的 PDF 都跟着换；`ocr_pdf` 的拆页、数页改用引擎（Phase 3 整个换）。界面的步骤标题加了 PDF 那几种的英文（`agentView.ts`）。
+- **对照结果**（引擎命令行，和 Peck 同一份工具包、不开 PDFium）：399 页里 398 页逐字一样；不一样的一页是 `garbled-synthetic.pdf`，旧版给了 26 个私用区乱码，引擎认出不可用、标「没有可用的完整文字」并附页图。旧版出图的 29 页里 26 页照样出图，3 页现在认成空白页不出图（照引擎 `decisions/0007`）；有文字层的页现在也附图（同一条，按窗口封顶）。坏文件、加密、不是 PDF 各有一句明确的错。`mixed` 的扫描页本机识别出字（不联网）。
+- **新依赖**：`engine-pdf`（git tag `v0.10.0`，dev 开 `samples`）。开发时 `Cargo.toml` 末尾的 `[patch."https://github.com/elenskye/engine-pdf"]` 指本机的 engine-pdf；Phase 5 改钉推上去的 `v1.0.0`、删掉这一段才能装正式版。
+- 验过的：后端全量 390 个过（17 个要真跑的照例跳过），`pnpm check` 过；`?mock` 里 PDF 那一步的标题（Read docs/spec.pdf (p. 1–2)）、展开的结果看过，控制台没报错。
 
 ## 没验的
 
@@ -16,6 +16,7 @@
 - 真模型：PLOOP 在 AUTO 下自己 `git commit`、Git Plan 多仓库的问法、CLI 的多仓库提交；照不照五栏写交接摘要；动手和收尾的提醒只有假模型的测试。
 - 进程清理只在 Claude Code 上真跑过，Codex、Muse、Grok 没有。
 - Gemini 原生搜索、Vertex、百炼新加坡、Mathpix、通知横幅。
+- 读 PDF（v1.4.0）：真模型还没用过 `pdf_*` 工具（Phase 5 真跑）；正式版窗口里没读过 PDF。
 
 ## 留给站主的
 
@@ -54,6 +55,9 @@
 | 被丢下的进程按工作目录认：站主同时在别的终端里、同一个项目文件夹下用 `sh -c '… &'` 起的后台进程，任务结束时也会被停 | 记着 |
 | 仓库的 Git 规则只认标题带 Git、commit、提交的那几节；写在别的标题下的认不到，就照 Git Plan | 规则放进这样的标题下 |
 | AUTO 的提交沙箱放开了 `.git`（`config`、`hooks`、`info` 除外）：提交时仓库自己的 pre-commit 钩子也能写 `.git` | 记着 |
+| 读 PDF 的工具从 1 个变成 8 个，每次请求的工具定义多了约 4 千字符（1–2 千 token，说明是引擎的中文原文） | 用一阵看要不要只在项目里有 PDF 时才给 |
+| 加了密码的 PDF 读不了：Peck 不收 PDF 的密码 | 记着 |
+| 进程里第一次本机识别（`pdf_ocr`、扫描页上的 `pdf_find`）要等识别模型加载 16–33 秒（系统的） | 记着 |
 | 「还一处没改」按整个任务算（文件工具、派出去的 worker 和 member、和任务开头的快照比）：前几回合改过的，这一回合不再提醒；只改了其他文件夹的看不出动过，会多提醒一次 | 记着 |
 
 ## 视觉基线要补的
@@ -76,4 +80,4 @@
 
 ## 下一步
 
-**v1.4.0**（接 engine-pdf，engine-pdf 跟着收成 1.0）的 Phase 计划写在 roadmap「Phase」，站主看过再从 Phase 1 开工。站主 11-29 在提问里定的都在那一节；Phase 4 打完 `v1.0.0` 要等站主推了 engine-pdf，Phase 5 才能改钉、装正式版。
+Phase 3（换 Mathpix）：`pdf_mathpix_quote`、`pdf_mathpix` 接审批卡片和 TOOL KEYS，删 `gateway/mathpix.rs` 和 `ocr_pdf`（还在用的 `pdf::split_pages` 一起删）。

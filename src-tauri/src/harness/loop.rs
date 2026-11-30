@@ -1483,9 +1483,15 @@ impl Run {
             fetcher: self.fetcher.clone(),
             cancel: self.cancel_rx.clone(),
             vision: self.model_spec().is_some_and(|m| m.vision),
-            pdf_images: self.model_spec().filter(|m| m.vision).map_or(0, |m| tools::pdf::image_budget(m.context_window)),
+            pdf_images: self.pdf_images(),
             ocr: self.config.search.mathpix(),
+            sink: self.sink.clone(),
         }
+    }
+
+    /// 读 PDF 一次最多附几张页图（按这个模型的窗口，v1.1.12；看不了图是 0）。
+    fn pdf_images(&self) -> usize {
+        self.model_spec().filter(|m| m.vision).map_or(0, |m| tools::pdf::image_budget(m.context_window))
     }
 
     /// `ocr_pdf`（v1.1.4）：填了 Mathpix 的 Key 才给（模拟模式也给）。
@@ -1597,8 +1603,8 @@ impl Run {
                 done[i] = Some((status, output));
                 continue;
             }
-            let (kit, name, input) = (kit.clone(), name.clone(), input.clone());
-            jobs.spawn(async move { (i, read_job(kit, name, input).await) });
+            let (kit, call_id, name, input) = (kit.clone(), call_id.clone(), name.clone(), input.clone());
+            jobs.spawn(async move { (i, read_job(kit, call_id, name, input).await) });
         }
         let mut pictures: Vec<(usize, Vec<crate::gateway::ImageInput>)> = Vec::new();
         while let Some(joined) = jobs.join_next().await {
@@ -1845,12 +1851,12 @@ impl Run {
             tools::TOOL_SEARCH => self.tool_search(input),
             tools::WEB_SEARCH => self.web_search(input).await,
             tools::READ_FILE if tools::fs::is_image(input) => {
-                let out = read_job(self.read_kit(), name.to_string(), input.clone()).await;
+                let out = read_job(self.read_kit(), call_id.to_string(), name.to_string(), input.clone()).await;
                 self.shots.extend(out.images);
                 (out.status, out.text, None, vec![])
             }
-            tools::WEB_FETCH | tools::READ_PDF | tools::OCR_PDF | tools::READ_NOTEBOOK => {
-                let out = read_job(self.read_kit(), name.to_string(), input.clone()).await;
+            n if n == tools::WEB_FETCH || n == tools::OCR_PDF || n == tools::READ_NOTEBOOK || tools::PDF_TOOLS.contains(&n) => {
+                let out = read_job(self.read_kit(), call_id.to_string(), name.to_string(), input.clone()).await;
                 self.charge(out.fee);
                 self.shots.extend(out.images);
                 (out.status, out.text, None, vec![])
@@ -2397,6 +2403,13 @@ impl Run {
     /// MCP 工具开头只在 `tool_search` 的说明里列名字，不发一大段定义）。
     fn request_specs(&self, names: &[&'static str]) -> Vec<crate::gateway::ToolSpec> {
         let mut specs = tools::specs_for(names);
+        // 读 PDF（v1.4.0）：`pdf_read` 一次附几张页图照这个模型的窗口。
+        let images = self.pdf_images();
+        for spec in specs.iter_mut().filter(|s| tools::PDF_TOOLS.contains(&s.name.as_str())) {
+            if let Some(own) = tools::pdf::spec(&spec.name, images) {
+                *spec = own;
+            }
+        }
         if names.contains(&agents::SPAWN_AGENT) {
             specs.push(agents::spawn_spec(&self.kinds));
         }
@@ -2754,10 +2767,12 @@ struct ReadKit {
     cancel: watch::Receiver<bool>,
     /// 这个模型能看图（读 PDF、Notebook 时附图）。
     vision: bool,
-    /// `read_pdf` 一次最多附几张页面图（按这个模型的窗口，v1.1.12；看不了图是 0）。
+    /// 读 PDF 一次最多附几张页图（按这个模型的窗口，v1.1.12；看不了图是 0）。
     pdf_images: usize,
     /// `ocr_pdf` 找谁（没填 Mathpix 的 Key 是空的）。
     ocr: Option<crate::gateway::mathpix::Mathpix>,
+    /// 读 PDF 的进度推成这一步的输出（v1.4.0）。
+    sink: EventSink,
 }
 
 /// 只读工具按次的费用（主线记账）：联网搜索一次、Mathpix 识别几页。
@@ -2789,7 +2804,7 @@ impl ReadOut {
 }
 
 /// 跑一个只读工具（同时跑的那一批、单独跑的读 PDF / Notebook 都用）。
-async fn read_job(kit: ReadKit, name: String, input: Value) -> ReadOut {
+async fn read_job(kit: ReadKit, call_id: String, name: String, input: Value) -> ReadOut {
     match name.as_str() {
         tools::WEB_SEARCH => {
             let (status, text, fee) = web_search_job(kit.web, input, kit.cancel).await;
@@ -2813,9 +2828,27 @@ async fn read_job(kit: ReadKit, name: String, input: Value) -> ReadOut {
                 Err(_) => ReadOut::of(ToolStatus::Failed, "读任务记录出错了。".into()),
             }
         }
-        tools::READ_PDF => {
-            let (ctx, images, ocr) = (kit.ctx.clone(), kit.pdf_images, kit.ocr.is_some());
-            let r = tokio::task::spawn_blocking(move || tools::pdf::read_pdf(&ctx, &input, images, ocr)).await.unwrap_or_else(|_| Err("读 PDF 出错了。".into()));
+        // 读 PDF（v1.4.0，engine-pdf）：在工作线程里跑；STOP 经引擎的 `Cancel` 停在下一页，读到第几页推成这一步的输出。
+        n if tools::PDF_TOOLS.contains(&n) => {
+            let cancel = engine_pdf::Cancel::new();
+            let watcher = {
+                let (cancel, mut rx) = (cancel.clone(), kit.cancel.clone());
+                tokio::spawn(async move {
+                    if rx.wait_for(|stop| *stop).await.is_ok() {
+                        cancel.cancel();
+                    }
+                })
+            };
+            let (ctx, images, sink) = (kit.ctx.clone(), kit.pdf_images, kit.sink.clone());
+            let r = tokio::task::spawn_blocking(move || {
+                let progress = |text: String| {
+                    sink.emit(EventBody::ToolCallOutputDelta { call_id: call_id.clone(), text: format!("{text}\n") });
+                };
+                tools::pdf::call(&ctx, &name, &input, images, &cancel, &progress)
+            })
+            .await
+            .unwrap_or_else(|_| Err("读 PDF 出错了。".into()));
+            watcher.abort();
             ReadOut::from(r)
         }
         tools::READ_NOTEBOOK => {
@@ -2841,18 +2874,16 @@ async fn read_job(kit: ReadKit, name: String, input: Value) -> ReadOut {
 /// `ocr_pdf`（v1.1.4）：在本机把要读的几页拆成一份小 PDF，只把它送 Mathpix；识别成了按页记费用。
 async fn ocr_job(kit: ReadKit, input: Value) -> ReadOut {
     let Some(mathpix) = kit.ocr.clone() else {
-        return ReadOut::of(ToolStatus::Denied, "这个任务没有 Mathpix（设置 → PROVIDERS → TOOL KEYS 填 Key 才有）。用 read_pdf。".into());
+        return ReadOut::of(ToolStatus::Denied, "这个任务没有 Mathpix（设置 → PROVIDERS → TOOL KEYS 填 Key 才有）。用 pdf_read、pdf_ocr。".into());
     };
     let ctx = kit.ctx.clone();
     let prepared = tokio::task::spawn_blocking(move || -> Result<(String, u32, Vec<u32>, PathBuf), String> {
-        let file = tools::pdf::resolve_pdf(&ctx, &input)?;
-        let total = tools::pdf::page_count(&file)?;
-        let pages = tools::pdf::parse_pages(tools::str_arg(&input, "pages"), total, tools::pdf::MAX_PAGES)?;
+        let (rel, total, pages, bytes) = tools::pdf::split_pages(&ctx, &input)?;
         std::fs::create_dir_all(&ctx.spill_dir).map_err(|e| format!("拆不了页：{e}"))?;
         let n = ctx.spill_count.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1;
         let part = ctx.spill_dir.join(format!("{n}-mathpix.pdf"));
-        tools::pdf::split(&file, &pages, &part)?;
-        Ok((ctx.rel(&file), total, pages, part))
+        std::fs::write(&part, bytes).map_err(|e| format!("拆不了页：{e}"))?;
+        Ok((rel, total, pages, part))
     })
     .await
     .unwrap_or_else(|_| Err("拆页出错了。".into()));
@@ -4883,11 +4914,16 @@ mod tests {
         let (outcome, events) = drive(&PeckBackend::new(model, cfg, vec![]), task(&p, PermissionLevel::Auto, "a.txt 里是什么"), |_| None).await;
         assert_eq!(outcome.reason, TurnEndReason::Done);
         let names: Vec<String> = requests.lock().unwrap()[0].tools.iter().map(|t| t.name.clone()).collect();
-        assert_eq!(names, ["list_directory", "read_file", "search_text", "find_files", "bash_run", "search_tasks", "web_fetch", "read_pdf", "read_notebook"], "没有 Mathpix 的 Key 不给 ocr_pdf；读网页不要 Key，ONE SHOT 也有");
+        let pdf: Vec<&str> = tools::PDF_TOOLS.to_vec();
+        let mut want = vec!["list_directory", "read_file", "search_text", "find_files", "bash_run", "search_tasks", "web_fetch"];
+        want.extend(pdf);
+        want.push("read_notebook");
+        assert_eq!(names, want, "没有 Mathpix 的 Key 不给 ocr_pdf；读网页、读 PDF 不要 Key，ONE SHOT 也有");
         assert!(events.iter().any(|e| matches!(&e.body, EventBody::MessageCompleted { text, .. } if text.contains("hello"))));
     }
 
-    /// 读 Notebook、PDF（v1.1.4）：一批同时跑，Notebook 里的图附在这一轮工具结果后面；模拟模式下 ocr_pdf 不联网、不记费用。
+    /// 读 Notebook、PDF（v1.4.0 读 PDF 换成 engine-pdf）：一批同时跑，Notebook 和 PDF 的图按调用的顺序附在这一轮工具
+    /// 结果后面，`pdf_read` 一次附几张照模型的窗口，进度推成那一步的输出；`ocr_pdf` 拆页用引擎的，模拟模式下不联网、不记费用。
     #[cfg(target_os = "macos")]
     #[tokio::test]
     async fn notebooks_and_pdfs_are_read_with_images_after_the_results() {
@@ -4896,19 +4932,14 @@ mod tests {
             "a.ipynb",
             &json!({"cells": [{"cell_type": "code", "execution_count": 1, "source": "plot()", "outputs": [{"output_type": "display_data", "data": {"image/png": "iVBORw0KGgo=", "text/plain": "<Figure>"}}]}]}).to_string(),
         );
-        p.write("long.txt", &"Hello PDF line for Peck, long enough to count as text.\n".repeat(3));
-        let pdf = std::process::Command::new("/usr/sbin/cupsfilter").arg(p.dir.join("long.txt")).output().unwrap();
-        if !pdf.stdout.starts_with(b"%PDF-") {
-            eprintln!("cupsfilter 出不了 PDF，跳过");
-            return;
-        }
-        std::fs::write(p.dir.join("doc.pdf"), &pdf.stdout).unwrap();
+        std::fs::write(p.dir.join("mixed.pdf"), engine_pdf::samples::Sample::Mixed.generate().unwrap()).unwrap();
         let model_id = "anthropic/claude-haiku-5-5";
         let model = Arc::new(ScriptedModel::new(
             model_id,
             vec![
-                turn("", vec![("read_notebook", json!({"path": "a.ipynb"})), ("read_pdf", json!({"path": "doc.pdf"}))]),
-                turn("", vec![("ocr_pdf", json!({"path": "doc.pdf", "pages": "1"}))]),
+                turn("", vec![("read_notebook", json!({"path": "a.ipynb"})), ("pdf_read", json!({"file": "mixed.pdf", "pages": [1, 2, 3]}))]),
+                turn("", vec![("ocr_pdf", json!({"path": "mixed.pdf", "pages": "8"}))]),
+                turn("", vec![("pdf_find", json!({"file": "mixed.pdf", "query": "morning tide", "ocr": false}))]),
                 turn("读完了。", vec![]),
             ],
             Duration::ZERO,
@@ -4920,13 +4951,23 @@ mod tests {
         assert_eq!(outcome.reason, TurnEndReason::Done, "{:?}", types(&events));
         let reqs = requests.lock().unwrap();
         assert!(reqs[0].tools.iter().any(|t| t.name == "ocr_pdf"), "模拟模式给 ocr_pdf");
+        let read = reqs[0].tools.iter().find(|t| t.name == "pdf_read").unwrap();
+        assert_eq!(read.input_schema["properties"]["max_images"]["default"], 20, "100 万的窗口一次 20 张");
+        assert!(reqs[0].tools.iter().any(|t| t.name == "pdf_render"), "能看图的给 pdf_render");
         let last = reqs[1].messages.last().unwrap();
         assert!(matches!(&last.parts[0], Part::ToolResult { output, .. } if output.contains("单元 1 · code · [1]") && output.contains("[图 1（image/png）")));
-        assert!(matches!(&last.parts[1], Part::ToolResult { output, .. } if output.contains("doc.pdf：共 1 页") && output.contains("Hello PDF line")));
-        assert!(matches!(&last.parts[2], Part::Image { media_type, .. } if media_type == "image/png"), "图跟在工具结果后面");
+        let Part::ToolResult { output, .. } = &last.parts[1] else { panic!("{:?}", last.parts) };
+        assert!(output.contains("## 第 1 页") && output.contains("morning tide") && output.contains("空白页"), "{output}");
+        assert!(output.contains("附了 2 张页图（第 1–2 页）"), "空白页不附图：{output}");
+        assert!(matches!(&last.parts[2], Part::Image { media_type, .. } if media_type == "image/png"), "图按调用的顺序跟在工具结果后面");
+        assert!(matches!(&last.parts[3], Part::Image { media_type, .. } if media_type == "image/jpeg"));
+        assert!(matches!(&last.parts[4], Part::Image { media_type, .. } if media_type == "image/jpeg"));
+        assert!(events.iter().any(|e| matches!(&e.body, EventBody::ToolCallOutputDelta { text, .. } if text.contains("已读取第"))), "进度推成输出");
         let ocr = serde_json::to_string(&reqs[2].messages.last().unwrap()).unwrap();
-        assert!(ocr.contains("Mathpix 识别了第 1 页") && ocr.contains("模拟模式"), "{ocr}");
+        assert!(ocr.contains("Mathpix 识别了第 8 页") && ocr.contains("共 10 页") && ocr.contains("模拟模式"), "{ocr}");
         assert!(!events.iter().any(|e| matches!(&e.body, EventBody::UsageUpdated { model: Some(m), .. } if m == "mathpix")), "模拟的不记费用");
+        let found = serde_json::to_string(&reqs[3].messages.last().unwrap()).unwrap();
+        assert!(found.contains("morning tide") && found.contains("第 1 页"), "{found}");
     }
 
     /// v1.1.11：一次问几个问题（各自的答案逐条送回）、read_file 读图把图附上、每轮发一条 round.started。

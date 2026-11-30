@@ -133,6 +133,10 @@ export function peckDemo(runId: string, files: Record<string, string>, prompt = 
       usage(900, 60, 4200, 0.00021),
       tool("c2", "read_file", "read", `读 ${editPath}`, { path: editPath }),
       done("c2", num(lines.slice(0, 40))),
+      // v1.4.0：读 PDF 是 engine-pdf 的工具，跑着时进度推成这一步的输出。
+      tool("c2p", "pdf_read", "read", "读 docs/spec.pdf（第 1–2 页）", { file: "docs/spec.pdf", pages: [1, 2] }),
+      { type: "tool_call.output_delta", callId: "c2p", text: "已读取第 1 页。\n" },
+      done("c2p", "## 第 1 页\n\nNotebook spec: titles stay short.\n\n## 第 2 页\n\n本页没有可用的完整文字。\n\n附了 2 张页图（第 1–2 页），在这一轮工具结果后面。"),
     ],
     [
       context(o, 1300, 3200),

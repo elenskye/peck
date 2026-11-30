@@ -1,285 +1,264 @@
-//! 读 PDF（v1.1.4）：两个工具，模型看说明自己挑。
+//! 读 PDF（v1.4.0）：工具是 engine-pdf 的 8 个只读工具（[`super::PDF_TOOLS`]），名字、说明、参数、结果都用引擎的原文
+//! （站主 2026-11-27、11-29 定；引擎那边见 engine-pdf 的 `docs/toolkit.md`）。Peck 只管接线：
 //!
-//! - `read_pdf`：macOS 自带的 PDFKit（经 `osascript -l JavaScript`，和截图一样不加依赖），在本机一页页抽文字，不花钱、
-//!   马上出。没有文字层的页（扫描件）给能看图的模型附这一页的图（JPEG，最长边 1568），一次几张按窗口算（[`image_budget`]）。
-//! - `ocr_pdf`：Mathpix（设置 → PROVIDERS → TOOL KEYS 填了 Key 才给，`gateway/mathpix.rs`）：扫描件、公式（出 LaTeX）、表格；
-//!   按页收费，PDF 会传到 Mathpix，读完 Peck 把它那边的删掉。
+//! - **读哪些文件**照 `read_file`：项目里、项目的其他文件夹、这个任务落盘的和附的文件（[`resolve`]）。
+//! - **页图**只给能看图的模型，一次几张按窗口算（[`image_budget`]，填成 `pdf_read` 的 `max_images` 的默认值和上限）；
+//!   看不了图的不给 `pdf_render`（`for_model`），`pdf_read` 不画图。
+//! - **引擎交回的附件**：页图附在这一轮工具结果后面；长页的全文、表格落进这个任务的落盘目录，结果里换成那里的路径。
+//! - **进度**（读到第几页）推成这一步的输出；STOP 停掉引擎（引擎每页查一次）。
+//! - 不开 PDFium。加了密码的 PDF 读不了：Peck 不收 PDF 的密码。
 //!
-//! 两个都只读、哪一档都有；页码 `pages` 写 `3`、`1-5`、`1,3-4`，一次最多 [`MAX_PAGES`] 页（默认从第 1 页起）。
+//! Mathpix 的 `ocr_pdf` 还是 Peck 自己的（Phase 3 换成引擎的 `pdf_mathpix`），拆页、数页已经用引擎的（[`split_pages`]）。
 
 use super::{str_arg, ToolContext};
 use crate::gateway::ImageInput;
-use serde_json::Value;
+use engine_pdf::tools::{Approve, AttachmentContent, Ctx, Files, Keys, Output, Override, Overrides, Prices, Progress, Quote, ToolError, ToolSpec, Toolkit};
+use engine_pdf::{mathpix, Cancel, Document};
+use serde_json::{json, Value};
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::Ordering;
+use std::sync::{Arc, LazyLock, Mutex};
+use std::time::{Duration, Instant};
+use zeroize::Zeroizing;
 
-/// 一次最多读几页。
+/// `ocr_pdf` 一次最多识别几页；`web_fetch` 拿到的 PDF 读前几页。
 pub const MAX_PAGES: usize = 20;
-/// 不知道窗口多大时一次最多附几张页面图。
+/// 一次最多附几张页图（`pdf_read` 一次最多 20 页）。
+const MAX_IMAGES: usize = 20;
+/// 不知道窗口多大时一次最多附几张页图。
 const DEFAULT_IMAGES: usize = 6;
-/// 窗口每这么多 token 给一张页面图（一张约 1600 token，合起来约占窗口的 3%）。
+/// 窗口每这么多 token 给一张页图（一张约 1600 token，合起来约占窗口的 3%）。
 const TOKENS_PER_IMAGE: u64 = 50_000;
-/// 一页少于这么多个字就当没有文字层。
-const TEXT_MIN: usize = 20;
-/// 给模型的文字最多多长（超了停在那一页，告诉它从哪接着读）。
-const TEXT_BYTES: usize = 100 * 1024;
+/// 进度最快多久推一次（文字页一毫秒一页，不必每页一条）。
+const PROGRESS_EVERY: Duration = Duration::from_millis(300);
 
-/// 一次最多附几张页面图（v1.1.12）：按模型的上下文窗口，每 5 万 token 一张，至少 2 张、最多 [`MAX_PAGES`] 张——
-/// 100 万的一次 20 页给满 20 张，20 万的 4 张；不知道窗口的 6 张。
+/// 一次最多附几张页图（v1.1.12）：按模型的上下文窗口，每 5 万 token 一张，至少 2 张、最多 20 张——
+/// 100 万的一次给满 20 张，20 万的 4 张；不知道窗口的 6 张。看不了图的模型是 0（由调用方定）。
 pub fn image_budget(window: Option<u64>) -> usize {
     match window {
-        Some(w) => usize::try_from(w / TOKENS_PER_IMAGE).unwrap_or(MAX_PAGES).clamp(2, MAX_PAGES),
+        Some(w) => usize::try_from(w / TOKENS_PER_IMAGE).unwrap_or(MAX_IMAGES).clamp(2, MAX_IMAGES),
         None => DEFAULT_IMAGES,
     }
 }
 
-/// `pages` → 页码（从 1 起，按顺序、不重复）。空的是从第 1 页起最多 `max` 页。
-pub fn parse_pages(spec: Option<&str>, total: u32, max: usize) -> Result<Vec<u32>, String> {
-    if total == 0 {
-        return Err("这份 PDF 一页都没有。".into());
-    }
-    let spec = spec.map(str::trim).filter(|s| !s.is_empty());
-    let Some(spec) = spec else {
-        return Ok((1..=total.min(max as u32)).collect());
-    };
-    let mut pages = Vec::new();
-    for part in spec.split([',', '，']).map(str::trim).filter(|p| !p.is_empty()) {
-        let (a, b) = match part.split_once('-') {
-            Some((a, b)) => (a.trim(), b.trim()),
-            None => (part, part),
-        };
-        let a: u32 = a.parse().map_err(|_| format!("页码看不懂：{part}（写 3、1-5、1,3-4）"))?;
-        let b: u32 = if b.is_empty() { total } else { b.parse().map_err(|_| format!("页码看不懂：{part}（写 3、1-5、1,3-4）"))? };
-        if a == 0 || a > b {
-            return Err(format!("页码看不懂：{part}（从 1 起，前面的不能比后面的大）"));
-        }
-        if a > total {
-            return Err(format!("这份 PDF 只有 {total} 页，没有第 {a} 页。"));
-        }
-        pages.extend(a..=b.min(total));
-    }
-    pages.sort_unstable();
-    pages.dedup();
-    if pages.len() > max {
-        return Err(format!("一次最多读 {max} 页（这次要了 {} 页），分几次读。", pages.len()));
-    }
-    Ok(pages)
+/// 照这次最多附几张页图改过 `pdf_read` 的工具包（0 是模型看不了图：默认不画图）。每个张数建一次。
+fn kit(images: usize) -> Arc<Toolkit<mathpix::Options>> {
+    static KITS: LazyLock<Mutex<HashMap<usize, Arc<Toolkit<mathpix::Options>>>>> = LazyLock::new(Default::default);
+    let images = images.min(MAX_IMAGES);
+    let mut kits = KITS.lock().unwrap_or_else(|e| e.into_inner());
+    kits.entry(images)
+        .or_insert_with(|| {
+            let mut defaults = serde_json::Map::new();
+            defaults.insert("max_images".into(), json!(images));
+            if images == 0 {
+                defaults.insert("images".into(), json!(false));
+            }
+            let mut limits = serde_json::Map::new();
+            limits.insert("max_images".into(), json!({ "maximum": images }));
+            let read = Override { defaults: Some(defaults), limits: Some(limits), ..Default::default() };
+            let overrides: Overrides = [(super::PDF_READ.to_string(), read)].into();
+            let kit = engine_pdf::tools::toolkit_with_mathpix(mathpix::Options::default());
+            Arc::new(kit.with_overrides(&overrides).expect("pdf_read 的覆盖只收紧上限、改默认值"))
+        })
+        .clone()
 }
 
-/// 一页读出来的。
-#[derive(Debug, Clone, PartialEq)]
-pub struct Page {
-    pub number: u32,
-    pub text: String,
-    /// 渲染出来的页面图（没有文字层、要了图的才有）。
-    pub image: Option<PathBuf>,
+/// 给模型的工具定义（照这个模型一次能附几张页图）。
+pub fn spec(name: &str, images: usize) -> Option<crate::gateway::ToolSpec> {
+    let kit = kit(images);
+    let spec: &ToolSpec = kit.manifest().iter().find(|s| s.name == name)?;
+    Some(crate::gateway::ToolSpec { name: spec.name.clone(), description: spec.description.clone(), input_schema: spec.params.clone() })
 }
 
-/// 模型给的路径 → 项目里（或其他文件夹里）的一个 PDF。
-pub fn resolve_pdf(ctx: &ToolContext, input: &Value) -> Result<PathBuf, String> {
-    let raw = str_arg(input, "path").ok_or("缺 path。")?;
-    let file = ctx.resolve_path(raw, false)?;
+/// 模型给的路径 → 能读的文件：和 `read_file` 一样，项目里（含其他文件夹）的，或这个任务落盘的、附的。
+pub fn resolve(ctx: &ToolContext, raw: &str) -> Result<PathBuf, String> {
+    let given = Path::new(raw.trim());
+    let file = if given.is_absolute() && ctx.is_spill(given) && !raw.contains("..") { given.to_path_buf() } else { ctx.resolve_path(raw, false)? };
     if file.is_dir() {
         return Err(format!("{} 是文件夹。", ctx.rel(&file)));
-    }
-    if !file.is_file() {
-        return Err(format!("读不到 {}（不存在或没权限）。", ctx.rel(&file)));
-    }
-    let mut head = [0u8; 5];
-    let ok = std::fs::File::open(&file).and_then(|mut f| std::io::Read::read_exact(&mut f, &mut head)).is_ok();
-    if !ok || &head != b"%PDF-" {
-        return Err(format!("{} 不是 PDF（开头不是 %PDF-）。文本文件用 read_file 读。", ctx.rel(&file)));
     }
     Ok(file)
 }
 
-/// 交给 PDFKit 的脚本：`count <文件>` 给页数；`read <文件> <页码,…> <出图的文件夹或 ->` 给每页的文字（要出图的页渲染成 JPEG）；
-/// `split <文件> <页码,…> <新文件>` 把这几页拆成一份新的。
-const JXA: &str = r#"ObjC.import('PDFKit');
-ObjC.import('AppKit');
-function run(argv) {
-  var doc = $.PDFDocument.alloc.initWithURL($.NSURL.fileURLWithPath(argv[1]));
-  if (doc.isNil()) return JSON.stringify({error: 'open'});
-  if (doc.isLocked) return JSON.stringify({error: 'locked'});
-  var total = Number(doc.pageCount);
-  if (argv[0] === 'count') return JSON.stringify({total: total});
-  if (argv[0] === 'split') {
-    var keep = argv[2].split(',').map(function (x) { return parseInt(x, 10); });
-    var part = $.PDFDocument.alloc.init;
-    for (var j = 0; j < keep.length; j++) {
-      if (keep[j] >= 1 && keep[j] <= total) part.insertPageAtIndex(doc.pageAtIndex(keep[j] - 1).copy, Number(part.pageCount));
-    }
-    return JSON.stringify({total: total, written: Number(part.pageCount), ok: part.writeToFile(argv[3])});
-  }
-  var wanted = argv[2].split(',').map(function (x) { return parseInt(x, 10); });
-  var dir = argv[3], max = parseInt(argv[4], 10), min = parseInt(argv[5], 10), made = 0, out = [];
-  for (var k = 0; k < wanted.length; k++) {
-    var n = wanted[k];
-    if (n < 1 || n > total) continue;
-    var page = doc.pageAtIndex(n - 1);
-    var s = page.string;
-    var text = s.isNil() ? '' : s.js;
-    var entry = {page: n, text: text};
-    if (dir !== '-' && text.replace(/\s/g, '').length < min && made < max) {
-      var b = page.boundsForBox(0);
-      var scale = 1568 / Math.max(b.size.width, b.size.height, 1);
-      var img = page.thumbnailOfSizeForBox({width: b.size.width * scale, height: b.size.height * scale}, 0);
-      var rep = $.NSBitmapImageRep.imageRepWithData(img.TIFFRepresentation);
-      var data = rep.representationUsingTypeProperties(3, $({NSImageCompressionFactor: 0.8}));
-      var file = dir + '/page-' + n + '.jpg';
-      if (data.writeToFileAtomically(file, true)) { entry.image = file; made++; }
-    }
-    out.push(entry);
-  }
-  return JSON.stringify({total: total, pages: out});
-}"#;
+/// 引擎读文件走这里：权限照 [`resolve`]。
+struct PeckFiles<'a>(&'a ToolContext);
 
-fn pdfkit(args: &[&str]) -> Result<Value, String> {
-    #[cfg(target_os = "macos")]
-    {
-        let out = std::process::Command::new("/usr/bin/osascript")
-            .args(["-l", "JavaScript", "-e", JXA])
-            .args(args)
-            .output()
-            .map_err(|e| format!("PDFKit 起不来：{e}"))?;
-        if !out.status.success() {
-            return Err(format!("PDFKit 读不了这份 PDF：{}", String::from_utf8_lossy(&out.stderr).trim()));
+impl Files for PeckFiles<'_> {
+    fn read(&self, path: &str) -> Result<Vec<u8>, ToolError> {
+        let file = resolve(self.0, path).map_err(|e| ToolError::new("file", e, "项目里的文件写相对路径；附的文件、落盘的文件写完整路径。", false))?;
+        std::fs::read(&file).map_err(|_| ToolError::new("file", format!("读不到 {}（不存在或没权限）。", self.0.rel(&file)), "检查路径。", false))
+    }
+
+    fn local_path(&self, path: &str) -> Option<PathBuf> {
+        resolve(self.0, path).ok()
+    }
+}
+
+/// 只读工具用不到密钥（Mathpix 在 Phase 3 接），也不收 PDF 的密码。
+struct NoKeys;
+
+impl Keys for NoKeys {
+    fn get(&self, _: &str) -> Option<Zeroizing<String>> {
+        None
+    }
+}
+
+/// 只读工具都不用确认；真有要问的一律不批。
+struct NoApprove;
+
+impl Approve for NoApprove {
+    fn ask(&self, _: &ToolSpec, _: Option<&Quote>) -> bool {
+        false
+    }
+}
+
+/// 调一个 `pdf_*` 工具（在工作线程里调：引擎的 PDF 不跨线程）。`images` 是这次最多附几张页图（看不了图是 0），
+/// `progress` 收「已读取第 3 页。」这样的一句，`cancel` 是这一步的停止。给回给模型的话和要附的页图。
+pub fn call(ctx: &ToolContext, name: &str, input: &Value, images: usize, cancel: &Cancel, progress: &dyn Fn(String)) -> Result<(String, Vec<ImageInput>), String> {
+    let images = images.min(MAX_IMAGES);
+    let mut args = input.clone();
+    if let Some(args) = args.as_object_mut().filter(|_| name == super::PDF_READ) {
+        // 要得比这个模型能看的多，就照能看的给（不报错，超出的页引擎会写明怎么拿图）。
+        if args.get("max_images").and_then(Value::as_u64).is_some_and(|n| n > images as u64) {
+            args.insert("max_images".into(), json!(images));
         }
-        let v: Value = serde_json::from_slice(&out.stdout).map_err(|_| "PDFKit 的结果看不懂。".to_string())?;
-        match v.get("error").and_then(Value::as_str) {
-            Some("locked") => Err("这份 PDF 加了密码，读不了。".into()),
-            Some(_) => Err("PDFKit 打不开这份 PDF（可能坏了）。".into()),
-            None => Ok(v),
+        if images == 0 {
+            args.insert("images".into(), json!(false));
         }
     }
-    #[cfg(not(target_os = "macos"))]
-    {
-        let _ = (args, JXA);
-        Err("只有 Mac 上能读 PDF。".into())
+    let last: Mutex<Option<Instant>> = Mutex::new(None);
+    let report = |p: Progress| {
+        let mut last = last.lock().unwrap_or_else(|e| e.into_inner());
+        if last.is_some_and(|t| t.elapsed() < PROGRESS_EVERY) {
+            return;
+        }
+        *last = Some(Instant::now());
+        progress(p.message);
+    };
+    let (files, prices) = (PeckFiles(ctx), Prices::new());
+    let engine = Ctx { cancel, keys: &NoKeys, files: &files, approve: &NoApprove, prices: &prices, progress: &report };
+    let out = kit(images).call(name, &args, &engine).map_err(|e| failure(&e))?;
+    Ok(finish(ctx, name, out, images > 0))
+}
+
+/// 引擎的错误 → 给模型的一句（原因 + 下一步）。
+fn failure(e: &ToolError) -> String {
+    match (e.message.trim(), e.hint.trim()) {
+        (m, "") => m.to_string(),
+        (m, h) => format!("{m}{h}"),
     }
 }
 
-/// 页数。
-pub fn page_count(file: &Path) -> Result<u32, String> {
-    let v = pdfkit(&["count", &file.to_string_lossy()])?;
-    Ok(v["total"].as_u64().unwrap_or(0) as u32)
-}
-
-/// 把这几页拆成一份新的 PDF（送 Mathpix 的只有这几页）。给回写了几页。
-pub fn split(file: &Path, pages: &[u32], to: &Path) -> Result<u32, String> {
-    let list: Vec<String> = pages.iter().map(u32::to_string).collect();
-    let v = pdfkit(&["split", &file.to_string_lossy(), &list.join(","), &to.to_string_lossy()])?;
-    if v["ok"] != Value::Bool(true) {
-        return Err("拆不出这几页。".into());
+/// 引擎的结果 → 给模型的：页图附在这一轮工具结果后面（只给能看图的），别的附件落盘、结果里换成那里的路径，
+/// 还没读完的写明下一次怎么调。
+fn finish(ctx: &ToolContext, name: &str, out: Output, vision: bool) -> (String, Vec<ImageInput>) {
+    let mut text = out.text.trim_end().to_string();
+    let mut images = Vec::new();
+    let mut pictured: Vec<String> = Vec::new();
+    let mut dir: Option<PathBuf> = None;
+    for a in out.attachments {
+        let bytes = match a.content {
+            AttachmentContent::Bytes(b) => b,
+            AttachmentContent::TempFile(f) => std::fs::read(f.path()).unwrap_or_default(),
+        };
+        if a.mime_type.starts_with("image/") {
+            if vision {
+                if let Ok(image) = (ImageInput { media_type: a.mime_type.clone(), data: crate::files::base64(&bytes) }).checked() {
+                    images.push(image);
+                    pictured.push(a.filename);
+                }
+            }
+            continue;
+        }
+        let dir = dir.get_or_insert_with(|| {
+            let n = ctx.spill_count.fetch_add(1, Ordering::SeqCst) + 1;
+            ctx.spill_dir.join(format!("{n}-pdf"))
+        });
+        let Some(file) = Path::new(&a.filename).file_name() else { continue };
+        let path = dir.join(file);
+        if std::fs::create_dir_all(&*dir).and_then(|_| std::fs::write(&path, &bytes)).is_err() {
+            continue;
+        }
+        let quoted = format!("`{}`", a.filename);
+        let shown = format!("`{}`", path.display());
+        if text.contains(&quoted) {
+            text = text.replace(&quoted, &shown);
+        } else {
+            text.push_str(&format!("\n附件 {quoted}：{shown}"));
+        }
     }
-    Ok(v["written"].as_u64().unwrap_or(0) as u32)
+    if !images.is_empty() {
+        let pages = pictured_pages(&out.data, &pictured);
+        let which = if pages.is_empty() { String::new() } else { format!("（第 {} 页）", page_list(&pages)) };
+        text.push_str(&format!("\n\n附了 {} 张页图{which}，在这一轮工具结果后面。", images.len()));
+    }
+    if let Some(next) = out.next {
+        text.push_str(&format!("\n\n还没读完：接着用这些参数调 {name}：{next}"));
+    }
+    (text, images)
 }
 
-/// 读这几页；`render` 给了就把没有文字层的页渲染到这个文件夹（最多 `max_images` 张）。
-pub fn read_pages(file: &Path, pages: &[u32], render: Option<&Path>, max_images: usize) -> Result<Vec<Page>, String> {
-    let list: Vec<String> = pages.iter().map(u32::to_string).collect();
-    let dir = render.map(|d| d.to_string_lossy().into_owned()).unwrap_or_else(|| "-".into());
-    let v = pdfkit(&["read", &file.to_string_lossy(), &list.join(","), &dir, &max_images.to_string(), &TEXT_MIN.to_string()])?;
-    Ok(v["pages"]
+/// 附了图的是哪几页：`pdf_read` 的 `pages[].image_attachment`、`pdf_render` 的 `attachment`。
+fn pictured_pages(data: &Value, pictured: &[String]) -> Vec<u32> {
+    let has = |v: &Value| v.as_str().is_some_and(|n| pictured.iter().any(|p| p == n));
+    let mut pages: Vec<u32> = data["pages"]
         .as_array()
         .into_iter()
         .flatten()
-        .map(|p| Page {
-            number: p["page"].as_u64().unwrap_or(0) as u32,
-            text: p["text"].as_str().unwrap_or("").to_string(),
-            image: p["image"].as_str().map(PathBuf::from),
-        })
-        .collect())
-}
-
-/// 一页有没有文字层。
-pub fn has_text(text: &str) -> bool {
-    text.chars().filter(|c| !c.is_whitespace()).count() >= TEXT_MIN
-}
-
-/// `read_pdf`：给模型的文字和附的页面图。`images` 是这次最多附几张（模型看不了图是 0，见 [`image_budget`]）；
-/// `ocr` 是这个任务有没有 `ocr_pdf`。
-pub fn read_pdf(ctx: &ToolContext, input: &Value, images: usize, ocr: bool) -> Result<(String, Vec<ImageInput>), String> {
-    let file = resolve_pdf(ctx, input)?;
-    let rel = ctx.rel(&file);
-    let total = page_count(&file)?;
-    let pages = parse_pages(str_arg(input, "pages"), total, MAX_PAGES)?;
-    let vision = images > 0;
-    let render = if vision {
-        let n = ctx.spill_count.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1;
-        let dir = ctx.spill_dir.join(format!("{n}-pdf"));
-        std::fs::create_dir_all(&dir).ok().map(|_| dir)
-    } else {
-        None
-    };
-    let read = read_pages(&file, &pages, render.as_deref(), images)?;
-    let (text, images) = format_pages(&rel, total, &read, vision, ocr);
-    if let Some(dir) = &render {
-        // 没出图的话空文件夹不留着。
-        let _ = std::fs::remove_dir(dir);
+        .filter(|p| has(&p["image_attachment"]))
+        .filter_map(|p| p["index"].as_u64().map(|i| i as u32))
+        .collect();
+    if has(&data["attachment"]) {
+        pages.extend(data["page"].as_u64().map(|i| i as u32));
     }
-    Ok((text, images))
+    pages
 }
 
-/// 拼给模型看的：头一行写共几页、这次读了哪几页；每页一段；没文字层的页写明，附了图的说在后面。
-pub fn format_pages(rel: &str, total: u32, pages: &[Page], vision: bool, ocr: bool) -> (String, Vec<ImageInput>) {
-    let first = pages.first().map(|p| p.number).unwrap_or(1);
-    let mut out = String::new();
-    let mut images = Vec::new();
-    let mut last = first;
-    let mut cut = false;
-    for p in pages {
-        let body = if has_text(&p.text) {
-            p.text.trim().to_string()
-        } else {
-            let attached = p.image.as_ref().and_then(|path| std::fs::read(path).ok());
-            match attached {
-                Some(bytes) => {
-                    images.push(ImageInput { media_type: "image/jpeg".into(), data: crate::files::base64(&bytes) });
-                    format!("（这一页没有文字层，可能是扫描件：附了这一页的图，第 {} 张）", images.len())
-                }
-                None if ocr => "（这一页没有文字层，可能是扫描件：要文字用 ocr_pdf 识别这一页）".into(),
-                None if vision => "（这一页没有文字层，可能是扫描件；这次附的图满了，单独读这一页能拿到图）".into(),
-                None => "（这一页没有文字层，可能是扫描件，读不出字）".into(),
-            }
-        };
-        let block = format!("\n--- 第 {} 页 ---\n{body}\n", p.number);
-        if out.len() + block.len() > TEXT_BYTES && !out.is_empty() {
-            cut = true;
-            break;
+/// `[1, 2, 3, 5]` → `1–3、5`。
+pub fn page_list(pages: &[u32]) -> String {
+    let mut parts: Vec<String> = Vec::new();
+    let mut i = 0;
+    while i < pages.len() {
+        let start = pages[i];
+        let mut end = start;
+        while i + 1 < pages.len() && pages[i + 1] == end + 1 {
+            i += 1;
+            end = pages[i];
         }
-        out.push_str(&block);
-        last = p.number;
+        parts.push(if start == end { start.to_string() } else { format!("{start}–{end}") });
+        i += 1;
     }
-    let shown = if first == last { format!("第 {first} 页") } else { format!("第 {first}–{last} 页") };
-    let mut head = format!("{rel}：共 {total} 页，这次读了{shown}（PDFKit 在本机抽的文字，版式、公式、表格可能乱）。");
-    if !images.is_empty() {
-        head.push_str(&format!("附了 {} 张页面图，在结果后面。", images.len()));
+    parts.join("、")
+}
+
+/// `web_fetch` 拿到的 PDF（存在这个任务的落盘目录里）：读前几页的字（不画图），和 `pdf_read` 给的一样。
+pub fn read_text(ctx: &ToolContext, file: &Path) -> Result<String, String> {
+    let total = Document::open(file).map_err(|e| e.to_string())?.page_count();
+    if total == 0 {
+        return Err("这份 PDF 一页都没有。".into());
     }
-    let mut text = format!("{head}\n{out}");
-    if cut {
-        text.push_str(&format!("\n（超过 100KB，停在第 {last} 页；下次从第 {} 页读）", last + 1));
-    } else if last < total && pages.last().map(|p| p.number) == Some(last) && pages.len() == MAX_PAGES {
-        text.push_str(&format!("\n（后面还有，下次从第 {} 页读）", last + 1));
-    }
-    (text, images)
+    let pages: Vec<u32> = (1..=total.min(MAX_PAGES as u32)).collect();
+    let input = json!({ "file": file.to_string_lossy(), "pages": pages, "images": false });
+    let (text, _) = call(ctx, super::PDF_READ, &input, 0, &Cancel::new(), &|_| {})?;
+    let shown = if pages.len() == 1 { "第 1 页".to_string() } else { format!("第 1–{} 页", pages.len()) };
+    Ok(format!("共 {total} 页，下面是{shown}。\n\n{text}"))
+}
+
+/// `ocr_pdf`（Phase 3 换掉）：模型给的 `path`、`pages` → 显示路径、总页数、要识别的页、只有这几页的一份 PDF。
+pub fn split_pages(ctx: &ToolContext, input: &Value) -> Result<(String, u32, Vec<u32>, Vec<u8>), String> {
+    let raw = str_arg(input, "path").ok_or("缺 path。")?;
+    let file = resolve(ctx, raw)?;
+    let doc = Document::open(&file).map_err(|e| e.to_string())?;
+    let total = doc.page_count();
+    let pages = engine_pdf::pages::parse(str_arg(input, "pages"), total, MAX_PAGES).map_err(|e| e.to_string())?;
+    let part = doc.split(&pages, &Cancel::new()).map_err(|e| e.to_string())?;
+    Ok((ctx.rel(&file), total, pages, part))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn page_ranges() {
-        assert_eq!(parse_pages(None, 3, 20).unwrap(), vec![1, 2, 3]);
-        assert_eq!(parse_pages(None, 50, 20).unwrap().len(), 20);
-        assert_eq!(parse_pages(Some("2"), 5, 20).unwrap(), vec![2]);
-        assert_eq!(parse_pages(Some("4-"), 5, 20).unwrap(), vec![4, 5]);
-        assert_eq!(parse_pages(Some("1, 3-4，3"), 5, 20).unwrap(), vec![1, 3, 4]);
-        assert_eq!(parse_pages(Some("2-9"), 5, 20).unwrap(), vec![2, 3, 4, 5], "超出的截到最后一页");
-        assert!(parse_pages(Some("6"), 5, 20).unwrap_err().contains("只有 5 页"));
-        assert!(parse_pages(Some("1-30"), 40, 20).unwrap_err().contains("最多读 20 页"));
-        assert!(parse_pages(Some("x"), 5, 20).is_err() && parse_pages(Some("3-1"), 5, 20).is_err() && parse_pages(Some("0"), 5, 20).is_err());
-    }
 
     #[test]
     fn image_budget_follows_the_window() {
@@ -293,45 +272,84 @@ mod tests {
     }
 
     #[test]
-    fn pages_without_text_say_so_and_carry_images() {
-        let dir = std::env::temp_dir().join(format!("peck-pdf-fmt-{}", uuid::Uuid::new_v4()));
-        std::fs::create_dir_all(&dir).unwrap();
-        std::fs::write(dir.join("p2.jpg"), [0xFF, 0xD8, 0xFF]).unwrap();
-        let pages = vec![
-            Page { number: 1, text: "第一页的正文，足够长的一段文字在这里。".repeat(2), image: None },
-            Page { number: 2, text: " ".into(), image: Some(dir.join("p2.jpg")) },
-            Page { number: 3, text: "".into(), image: None },
-        ];
-        let (text, images) = format_pages("doc.pdf", 9, &pages, true, true);
-        assert!(text.starts_with("doc.pdf：共 9 页，这次读了第 1–3 页"), "{text}");
-        assert!(text.contains("--- 第 2 页 ---\n（这一页没有文字层") && text.contains("第 1 张"));
-        assert!(text.contains("用 ocr_pdf 识别"), "图满了、有 Mathpix 时提 ocr_pdf");
-        assert_eq!(images.len(), 1);
-        let (text, images) = format_pages("doc.pdf", 3, &pages[2..], false, false);
-        assert!(text.contains("读不出字") && images.is_empty());
-        let _ = std::fs::remove_dir_all(dir);
+    fn page_lists_fold_runs() {
+        assert_eq!(page_list(&[1, 2, 3, 5]), "1–3、5");
+        assert_eq!(page_list(&[8]), "8");
+        assert_eq!(page_list(&[]), "");
     }
 
-    /// 真用 PDFKit 读一份系统打印出来的 PDF（只在 Mac 上）。
-    #[cfg(target_os = "macos")]
+    /// 定义照窗口改：`pdf_read` 的 `max_images` 默认值和上限是这次能附的张数，看不了图的默认不画图；说明是引擎原文。
     #[test]
-    fn pdfkit_reads_text_and_renders_empty_pages() {
-        let dir = std::env::temp_dir().join(format!("peck-pdf-{}", uuid::Uuid::new_v4()));
-        std::fs::create_dir_all(&dir).unwrap();
-        std::fs::write(dir.join("a.txt"), "Hello PDF page one, with enough words to count as text.\n").unwrap();
-        let out = std::process::Command::new("/usr/sbin/cupsfilter").arg(dir.join("a.txt")).output().unwrap();
-        if !out.status.success() || !out.stdout.starts_with(b"%PDF-") {
-            eprintln!("cupsfilter 出不了 PDF，跳过");
-            return;
+    fn specs_follow_the_image_budget() {
+        let read = spec(super::super::PDF_READ, 4).unwrap();
+        assert_eq!(read.input_schema["properties"]["max_images"]["default"], 4);
+        assert_eq!(read.input_schema["properties"]["max_images"]["maximum"], 4);
+        assert_eq!(read.input_schema["properties"]["images"]["default"], true);
+        let blind = spec(super::super::PDF_READ, 0).unwrap();
+        assert_eq!(blind.input_schema["properties"]["images"]["default"], false);
+        assert!(read.description.contains("物理页"), "说明用引擎的中文原文：{}", read.description);
+        for name in super::super::PDF_TOOLS {
+            assert!(spec(name, 4).is_some(), "{name}");
         }
-        let file = dir.join("a.pdf");
-        std::fs::write(&file, &out.stdout).unwrap();
-        assert_eq!(page_count(&file).unwrap(), 1);
-        let pages = read_pages(&file, &[1], Some(&dir), 20).unwrap();
-        assert!(pages[0].text.contains("Hello PDF page one"), "{pages:?}");
-        assert!(pages[0].image.is_none(), "有文字的页不出图");
-        assert_eq!(split(&file, &[1], &dir.join("part.pdf")).unwrap(), 1);
-        assert_eq!(page_count(&dir.join("part.pdf")).unwrap(), 1);
-        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[cfg(target_os = "macos")]
+    mod engine {
+        use super::super::*;
+        use crate::harness::tools::testing::TempProject;
+        use engine_pdf::samples::Sample;
+
+        fn read(ctx: &ToolContext, input: Value, images: usize) -> Result<(String, Vec<ImageInput>), String> {
+            call(ctx, super::super::super::PDF_READ, &input, images, &Cancel::new(), &|_| {})
+        }
+
+        /// 读哪些文件照 `read_file`：项目里的、这个任务落盘的能读，项目外、`..` 不行；坏的、加密的、不是 PDF 的说得清。
+        #[test]
+        fn files_follow_read_file_and_errors_are_plain() {
+            let p = TempProject::new();
+            let ctx = p.ctx();
+            std::fs::write(p.dir.join("mixed.pdf"), Sample::Mixed.generate().unwrap()).unwrap();
+            assert!(read(&ctx, json!({"file": "mixed.pdf", "pages": [1]}), 2).unwrap().0.contains("morning tide"));
+            std::fs::create_dir_all(&ctx.spill_dir).unwrap();
+            let spilled = ctx.spill_dir.join("attached.pdf");
+            std::fs::write(&spilled, Sample::TextEn.generate().unwrap()).unwrap();
+            assert!(read(&ctx, json!({"file": spilled.to_string_lossy(), "pages": [1]}), 2).is_ok(), "附的、落盘的能读");
+            assert!(read(&ctx, json!({"file": "../x.pdf"}), 2).unwrap_err().contains(".."));
+            assert!(read(&ctx, json!({"file": "/etc/hosts"}), 2).unwrap_err().contains("只能用项目里的文件"));
+            for (sample, words) in [(Sample::Damaged, "损坏"), (Sample::Locked, "密码"), (Sample::NotPdf, "不是 PDF")] {
+                std::fs::write(p.dir.join(sample.filename()), sample.generate().unwrap()).unwrap();
+                let e = read(&ctx, json!({"file": sample.filename()}), 2).unwrap_err();
+                assert!(e.contains(words), "{e}");
+            }
+        }
+
+        /// 看不了图的不画图（模型要了也不给）；能看的照张数给，满了写明；长页的全文落盘、结果里是那里的路径；没读完的写下一次怎么调。
+        #[test]
+        fn images_follow_the_budget_and_long_pages_spill() {
+            let p = TempProject::new();
+            let ctx = p.ctx();
+            std::fs::write(p.dir.join("mixed.pdf"), Sample::Mixed.generate().unwrap()).unwrap();
+            let (text, images) = read(&ctx, json!({"file": "mixed.pdf", "pages": [1, 2], "images": true, "max_images": 5}), 0).unwrap();
+            assert!(images.is_empty() && !text.contains("附了"), "{text}");
+            let (text, images) = read(&ctx, json!({"file": "mixed.pdf", "pages": [1, 2, 4], "max_images": 9}), 2).unwrap();
+            assert_eq!(images.len(), 2, "要得多也只给这个模型能看的");
+            assert!(text.contains("附了 2 张页图（第 1–2 页）") && text.contains("单独读这一页能拿到图"), "{text}");
+            let (text, _) = read(&ctx, json!({"file": "mixed.pdf"}), 2).unwrap();
+            assert!(text.contains("还没读完：接着用这些参数调 pdf_read") && text.contains("\"start_page\":6"), "{text}");
+
+            // cupsfilter 一行排 80 个字、一页六十多行：每行 79 个字，第一页才过引擎摘录的 4000 字。
+            let line: String = "Peck spills the rest of long pages. ".repeat(3).chars().take(79).collect();
+            p.write("long.txt", &format!("{line}\n").repeat(70));
+            let pdf = std::process::Command::new("/usr/sbin/cupsfilter").arg(p.dir.join("long.txt")).output().unwrap();
+            if !pdf.stdout.starts_with(b"%PDF-") {
+                eprintln!("cupsfilter 出不了 PDF，跳过长页那段");
+                return;
+            }
+            std::fs::write(p.dir.join("long.pdf"), &pdf.stdout).unwrap();
+            let (text, _) = read(&ctx, json!({"file": "long.pdf", "pages": [1]}), 0).unwrap();
+            let path = text.split("全文见附件 `").nth(1).and_then(|s| s.split('`').next()).unwrap_or_else(|| panic!("{text}"));
+            assert!(Path::new(path).starts_with(&ctx.spill_dir), "{path}");
+            assert!(std::fs::read_to_string(path).unwrap().contains("spills the rest of long pages"));
+        }
     }
 }

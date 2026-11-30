@@ -52,8 +52,17 @@ pub const CREATE_SKILL: &str = "create_skill";
 pub const WEB_SEARCH: &str = "web_search";
 /// 读网页（v1.1.7，`web.rs`）：Peck 在本机抓、给原文（HTML 抽正文转 Markdown）。不要 Key，所有模型、哪一档、ONE SHOT 都有，只读、不弹卡片。
 pub const WEB_FETCH: &str = "web_fetch";
-/// 读 PDF（v1.1.4，`pdf.rs`）：PDFKit 在本机抽文字，哪一档、ONE SHOT 都有。
-pub const READ_PDF: &str = "read_pdf";
+/// 读 PDF（v1.4.0，`pdf.rs`）：engine-pdf 的 8 个只读工具，名字、说明、参数、结果都是引擎的。哪一档、ONE SHOT 都有；
+/// `pdf_render` 只给能看图的模型。
+pub const PDF_INFO: &str = "pdf_info";
+pub const PDF_READ: &str = "pdf_read";
+pub const PDF_RENDER: &str = "pdf_render";
+pub const PDF_OCR: &str = "pdf_ocr";
+pub const PDF_FIND: &str = "pdf_find";
+pub const PDF_OUTLINE: &str = "pdf_outline";
+pub const PDF_ANNOTATIONS: &str = "pdf_annotations";
+pub const PDF_FIELDS: &str = "pdf_fields";
+pub const PDF_TOOLS: [&str; 8] = [PDF_INFO, PDF_READ, PDF_RENDER, PDF_OCR, PDF_FIND, PDF_OUTLINE, PDF_ANNOTATIONS, PDF_FIELDS];
 /// Mathpix 识别 PDF（v1.1.4）：填了 Mathpix 的 Key 才给（模拟模式也给），按页收费。
 pub const OCR_PDF: &str = "ocr_pdf";
 /// 读 Jupyter Notebook（v1.1.4，`notebook.rs`）。
@@ -62,9 +71,12 @@ pub const READ_NOTEBOOK: &str = "read_notebook";
 pub const TOOL_SEARCH: &str = "tool_search";
 
 /// 一次回答里要的工具全是这些（加上派子代理）就同时跑（v1.1.2）：都只读、不弹卡片。混进别的就按顺序。
-pub const PARALLEL_SAFE: [&str; 11] = [LIST_DIRECTORY, READ_FILE, SEARCH_TEXT, FIND_FILES, LOAD_SKILL, SEARCH_TASKS, WEB_SEARCH, WEB_FETCH, READ_PDF, OCR_PDF, READ_NOTEBOOK];
+pub const PARALLEL_SAFE: [&str; 18] = [
+    LIST_DIRECTORY, READ_FILE, SEARCH_TEXT, FIND_FILES, LOAD_SKILL, SEARCH_TASKS, WEB_SEARCH, WEB_FETCH, PDF_INFO, PDF_READ, PDF_RENDER, PDF_OCR, PDF_FIND, PDF_OUTLINE,
+    PDF_ANNOTATIONS, PDF_FIELDS, OCR_PDF, READ_NOTEBOOK,
+];
 
-pub const ALL: [&str; 20] = [
+pub const ALL: [&str; 27] = [
     LIST_DIRECTORY,
     READ_FILE,
     SEARCH_TEXT,
@@ -82,7 +94,14 @@ pub const ALL: [&str; 20] = [
     SCREENSHOT_PAGE,
     WEB_SEARCH,
     WEB_FETCH,
-    READ_PDF,
+    PDF_INFO,
+    PDF_READ,
+    PDF_RENDER,
+    PDF_OCR,
+    PDF_FIND,
+    PDF_OUTLINE,
+    PDF_ANNOTATIONS,
+    PDF_FIELDS,
     OCR_PDF,
     READ_NOTEBOOK,
 ];
@@ -376,8 +395,9 @@ pub fn tail_bytes(text: &str, limit: usize) -> &str {
 
 pub fn kind_of(name: &str) -> ToolKind {
     match name {
-        LIST_DIRECTORY | READ_FILE | SCREENSHOT_APP | SCREENSHOT_PAGE | LOAD_SKILL | READ_PDF | OCR_PDF | READ_NOTEBOOK | super::extras::LIST_SCHEDULES => ToolKind::Read,
-        SEARCH_TEXT | FIND_FILES | SEARCH_TASKS | TOOL_SEARCH => ToolKind::Search,
+        LIST_DIRECTORY | READ_FILE | SCREENSHOT_APP | SCREENSHOT_PAGE | LOAD_SKILL | OCR_PDF | READ_NOTEBOOK | super::extras::LIST_SCHEDULES => ToolKind::Read,
+        PDF_INFO | PDF_READ | PDF_RENDER | PDF_OCR | PDF_OUTLINE | PDF_ANNOTATIONS | PDF_FIELDS => ToolKind::Read,
+        SEARCH_TEXT | FIND_FILES | SEARCH_TASKS | TOOL_SEARCH | PDF_FIND => ToolKind::Search,
         WRITE_FILE | WRITE_PATCH | APPLY_PATCH => ToolKind::Edit,
         BASH_RUN | BASH_BACKGROUND => ToolKind::Run,
         WEB_SEARCH | WEB_FETCH => ToolKind::Fetch,
@@ -412,11 +432,27 @@ pub fn title_of(name: &str, input: &Value) -> String {
             format!("看 {}", if p.is_empty() || p == "." { "项目根目录".into() } else { p })
         }
         READ_FILE => format!("读 {}", s("path")),
-        READ_PDF | OCR_PDF => {
-            let pages = s("pages");
-            let what = if name == OCR_PDF { "用 Mathpix 识别" } else { "读" };
-            if pages.is_empty() { format!("{what} {}", s("path")) } else { format!("{what} {}（第 {pages} 页）", s("path")) }
+        OCR_PDF => match s("pages") {
+            p if p.is_empty() => format!("用 Mathpix 识别 {}", s("path")),
+            p => format!("用 Mathpix 识别 {}（第 {p} 页）", s("path")),
+        },
+        PDF_READ | PDF_OCR => {
+            let what = if name == PDF_OCR { "识别" } else { "读" };
+            let mut pages: Vec<u32> = input.get("pages").and_then(Value::as_array).into_iter().flatten().filter_map(|p| p.as_u64().map(|p| p as u32)).collect();
+            pages.sort_unstable();
+            pages.dedup();
+            match (pages.is_empty(), input.get("start_page").and_then(Value::as_u64)) {
+                (false, _) => format!("{what} {}（第 {} 页）", s("file"), pdf::page_list(&pages)),
+                (true, Some(start)) if start > 1 => format!("{what} {}（从第 {start} 页起）", s("file")),
+                _ => format!("{what} {}", s("file")),
+            }
         }
+        PDF_INFO => format!("看 {} 的信息", s("file")),
+        PDF_RENDER => format!("看 {} 第 {} 页的图", s("file"), input.get("page").and_then(Value::as_u64).unwrap_or(1)),
+        PDF_FIND => format!("在 {} 里找「{}」", s("file"), short(s("query"))),
+        PDF_OUTLINE => format!("看 {} 的目录", s("file")),
+        PDF_ANNOTATIONS => format!("看 {} 第 {} 页的标注", s("file"), input.get("page").and_then(Value::as_u64).unwrap_or(1)),
+        PDF_FIELDS => format!("看 {} 的表单", s("file")),
         TOOL_SEARCH => match s("query") {
             q if q.starts_with("select:") => format!("加载 MCP 工具 {}", short(q["select:".len()..].to_string())),
             q => format!("找 MCP 工具「{}」", short(q)),
@@ -511,13 +547,15 @@ pub fn title_of(name: &str, input: &Value) -> String {
 
 /// 这一档能用哪些工具。ONE SHOT 只读、不弹卡片，去掉清单、提问、记忆和后台命令。
 pub fn names_for(level: PermissionLevel, oneshot: bool) -> Vec<&'static str> {
-    let read_only = [LIST_DIRECTORY, READ_FILE, SEARCH_TEXT, FIND_FILES, BASH_RUN, SEARCH_TASKS, WEB_SEARCH, WEB_FETCH, READ_PDF, OCR_PDF, READ_NOTEBOOK];
+    let mut read_only = vec![LIST_DIRECTORY, READ_FILE, SEARCH_TEXT, FIND_FILES, BASH_RUN, SEARCH_TASKS, WEB_SEARCH, WEB_FETCH];
+    read_only.extend(PDF_TOOLS);
+    read_only.extend([OCR_PDF, READ_NOTEBOOK]);
     if oneshot {
-        return read_only.to_vec();
+        return read_only;
     }
     match level {
         PermissionLevel::Plan => {
-            let mut v = read_only.to_vec();
+            let mut v = read_only;
             v.extend([BASH_BACKGROUND, UPDATE_PLAN, ASK_USER, MEMORY, SCREENSHOT_APP, SCREENSHOT_PAGE]);
             v
         }
@@ -541,11 +579,11 @@ pub fn write_targets(name: &str, input: &Value) -> Vec<String> {
     }
 }
 
-/// 换成这个模型用的那套改文件的工具；看不了图的（或者不在 Mac 上）不给截图。
+/// 换成这个模型用的那套改文件的工具；看不了图的（或者不在 Mac 上）不给截图、不给 `pdf_render`。
 pub fn for_model(mut names: Vec<&'static str>, model_id: &str) -> Vec<&'static str> {
     let vision = crate::gateway::catalog::catalog().model(model_id).is_some_and(|m| m.vision);
     if !vision || !cfg!(target_os = "macos") {
-        names.retain(|n| *n != SCREENSHOT_APP && *n != SCREENSHOT_PAGE);
+        names.retain(|n| *n != SCREENSHOT_APP && *n != SCREENSHOT_PAGE && *n != PDF_RENDER);
     }
     if uses_v4a(model_id) {
         for n in names.iter_mut() {
@@ -562,6 +600,10 @@ pub fn specs_for(names: &[&str]) -> Vec<ToolSpec> {
 }
 
 fn spec(name: &str) -> Option<ToolSpec> {
+    // PDF 的定义是引擎的；按模型窗口改过的那份在循环里换（`Run::request_specs`）。
+    if PDF_TOOLS.contains(&name) {
+        return pdf::spec(name, 20);
+    }
     let (description, schema) = match name {
         LIST_DIRECTORY => (
             "List files and folders in the project (respects .gitignore). Up to 300 entries.",
@@ -578,15 +620,8 @@ fn spec(name: &str) -> Option<ToolSpec> {
                 "line_count":{"type":"integer","minimum":1,"maximum":2000,"description":"Default 2000."}
             },"required":["path"]}),
         ),
-        READ_PDF => (
-            "Read a PDF in the project: extracts each page's text locally with macOS PDFKit (free, instant). Layout, formulas and tables may come out jumbled. Pages without a text layer (scans) are attached as images if you can see images. Up to 20 pages per call. Use read_file for text files.",
-            json!({"type":"object","properties":{
-                "path":{"type":"string"},
-                "pages":{"type":"string","description":"Which pages, 1-based: \"3\", \"1-5\", \"1,3-4\", \"8-\". Default: from page 1 (up to 20)."}
-            },"required":["path"]}),
-        ),
         OCR_PDF => (
-            "Recognize PDF pages with Mathpix OCR: much better than read_pdf for scanned pages, math (returns LaTeX in $…$ / $$…$$) and tables (returns LaTeX tabular). Costs $0.005 per page and uploads only the requested pages to Mathpix (deleted there after reading); takes seconds to a minute. Prefer read_pdf first; use this when read_pdf shows no text layer, or garbled formulas or tables you need. Up to 20 pages per call.",
+            "Recognize PDF pages with Mathpix OCR: better than pdf_read / pdf_ocr for math (returns LaTeX in $…$ / $$…$$) and tables (returns LaTeX tabular). Costs $0.005 per page and uploads only the requested pages to Mathpix (deleted there after reading); takes seconds to a minute. Prefer pdf_read first (free, local; pdf_ocr for scans); use this for garbled formulas or tables you need. Up to 20 pages per call.",
             json!({"type":"object","properties":{
                 "path":{"type":"string"},
                 "pages":{"type":"string","description":"Which pages, 1-based: \"3\", \"1-5\", \"1,3-4\". Default: from page 1 (up to 20). Ask only for the pages you need."}
@@ -886,9 +921,11 @@ mod tests {
         assert!(!names_for(PermissionLevel::Plan, false).contains(&WRITE_PATCH));
         assert!(names_for(PermissionLevel::Plan, false).contains(&ASK_USER));
         assert!(names_for(PermissionLevel::Plan, false).contains(&MEMORY));
-        assert_eq!(names_for(PermissionLevel::Edit, false).len(), 19);
-        assert_eq!(names_for(PermissionLevel::Auto, false).len(), 19);
-        assert!(names_for(PermissionLevel::Plan, true).contains(&READ_PDF) && names_for(PermissionLevel::Plan, true).contains(&READ_NOTEBOOK), "读 PDF、Notebook 只读，ONE SHOT 也有");
+        assert_eq!(names_for(PermissionLevel::Edit, false).len(), 26);
+        assert_eq!(names_for(PermissionLevel::Auto, false).len(), 26);
+        let plan_oneshot = names_for(PermissionLevel::Plan, true);
+        assert!(PDF_TOOLS.iter().all(|t| plan_oneshot.contains(t)) && plan_oneshot.contains(&READ_NOTEBOOK), "读 PDF、Notebook 只读，ONE SHOT 也有");
+        assert!(!for_model(names_for(PermissionLevel::Plan, false), "deepseek/deepseek-v4-pro").contains(&PDF_RENDER), "看不了图的不给 pdf_render");
         let oneshot = names_for(PermissionLevel::Plan, true);
         assert!(!oneshot.contains(&ASK_USER) && !oneshot.contains(&WRITE_PATCH) && !oneshot.contains(&MEMORY) && !oneshot.contains(&BASH_BACKGROUND));
         assert!(oneshot.contains(&SEARCH_TASKS) && oneshot.contains(&WEB_SEARCH) && oneshot.contains(&WEB_FETCH), "联网搜索、读网页只读，ONE SHOT 也有");

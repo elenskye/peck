@@ -370,16 +370,13 @@ fn page_of(ctx: &ToolContext, url: &reqwest::Url, content_type: &str, body: Vec<
     }
     if mime == "application/pdf" || body.starts_with(b"%PDF-") {
         if partial {
-            return Err("这份 PDF 超过 10 MB，没读完：要的话请站主下载下来，用 read_pdf 读。".into());
+            return Err("这份 PDF 超过 10 MB，没读完：要的话请站主下载下来，用 pdf_read 读。".into());
         }
         std::fs::create_dir_all(&ctx.spill_dir).map_err(|e| format!("存不了这份 PDF：{e}"))?;
         let n = ctx.spill_count.fetch_add(1, Ordering::SeqCst) + 1;
         let path = ctx.spill_dir.join(format!("{n}-web.pdf"));
         std::fs::write(&path, &body).map_err(|e| format!("存不了这份 PDF：{e}"))?;
-        let total = pdf::page_count(&path)?;
-        let pages: Vec<u32> = (1..=total.min(pdf::MAX_PAGES as u32)).collect();
-        let read = pdf::read_pages(&path, &pages, None, 0)?;
-        let (text, _) = pdf::format_pages(&path.to_string_lossy(), total, &read, false, false);
+        let text = pdf::read_text(ctx, &path)?;
         return Ok(Page { text, pdf: Some(path.to_string_lossy().into_owned()), ..base });
     }
     Err(format!("这是 {}（{}），不是网页或文字，不读。", base.content_type, size_text(body.len())))
@@ -453,7 +450,7 @@ fn render(ctx: &ToolContext, page: &Page, max_kb: usize) -> String {
         crate::schedule::local_text(page.at)
     ));
     if let Some(p) = &page.pdf {
-        head.push_str(&format!("这份 PDF 存在 {p}：上面读了前几页，要更多页用 read_pdf。\n"));
+        head.push_str(&format!("这份 PDF 存在 {p}：下面读了前几页的字，要更多页、页图用 pdf_read。\n"));
     }
     match &page.webkit {
         Some(Ok(())) => head.push_str("用 WebKit 运行 JavaScript 后取的正文。\n"),
@@ -835,7 +832,7 @@ mod tests {
         });
         let p = TempProject::new();
         let text = fetcher().fetch(&p.ctx(), &json!({"url": format!("http://{addr}/paper.pdf")}), no_cancel()).await.unwrap();
-        assert!(text.contains("类型：application/pdf") && text.contains("Hello web PDF") && text.contains("要更多页用 read_pdf"), "{text}");
+        assert!(text.contains("类型：application/pdf") && text.contains("Hello web PDF") && text.contains("要更多页、页图用 pdf_read"), "{text}");
         let saved = text.split("这份 PDF 存在 ").nth(1).and_then(|s| s.split('：').next()).unwrap();
         assert!(std::fs::read(saved).unwrap().starts_with(b"%PDF-"));
         let _ = std::fs::remove_dir_all(dir);
