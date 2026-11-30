@@ -1,18 +1,21 @@
-//! 读 PDF（v1.4.0）：工具是 engine-pdf 的 8 个只读工具（[`super::PDF_TOOLS`]），名字、说明、参数、结果都用引擎的原文
-//! （站主 2026-11-27、11-29 定；引擎那边见 engine-pdf 的 `docs/toolkit.md`）。Peck 只管接线：
+//! 读 PDF（v1.4.0）：工具是 engine-pdf 的 8 个只读工具（[`super::PDF_TOOLS`]）和 Mathpix 的两个（[`super::MATHPIX_TOOLS`]），
+//! 名字、说明、参数、结果都用引擎的原文（站主 2026-11-27、11-29 定；引擎那边见 engine-pdf 的 `docs/toolkit.md`）。
+//! Peck 只管接线：
 //!
 //! - **读哪些文件**照 `read_file`：项目里、项目的其他文件夹、这个任务落盘的和附的文件（[`resolve`]）。
 //! - **页图**只给能看图的模型，一次几张按窗口算（[`image_budget`]，填成 `pdf_read` 的 `max_images` 的默认值和上限）；
 //!   看不了图的不给 `pdf_render`（`for_model`），`pdf_read` 不画图。
 //! - **引擎交回的附件**：页图附在这一轮工具结果后面；长页的全文、表格落进这个任务的落盘目录，结果里换成那里的路径。
 //! - **进度**（读到第几页）推成这一步的输出；STOP 停掉引擎（引擎每页查一次）。
+//! - **Mathpix**（[`Mathpix`]）：TOOL KEYS 填了两样（或模拟模式）才给。照引擎的花钱规矩：`pdf_mathpix` 先在本机报价、照
+//!   所有 App 共用的账本定要不要问（一次超过 $0.5、算不出、或 24 小时合计超过 $5），要问的由循环弹审批卡片，站主点了 ALLOW
+//!   才上传；不用问的直接跑。账本只由引擎记；交回的用量照旧进这个任务的花费和月花费上限。模拟模式用引擎的假 Mathpix。
 //! - 不开 PDFium。加了密码的 PDF 读不了：Peck 不收 PDF 的密码。
-//!
-//! Mathpix 的 `ocr_pdf` 还是 Peck 自己的（Phase 3 换成引擎的 `pdf_mathpix`），拆页、数页已经用引擎的（[`split_pages`]）。
 
-use super::{str_arg, ToolContext};
+use super::ToolContext;
 use crate::gateway::ImageInput;
-use engine_pdf::tools::{Approve, AttachmentContent, Ctx, Files, Keys, Output, Override, Overrides, Prices, Progress, Quote, ToolError, ToolSpec, Toolkit};
+use engine_pdf::mathpix::spend::{Ledger, Why};
+use engine_pdf::tools::{Approve, AttachmentContent, Ctx, Files, Keys, Output, Override, Overrides, Prepared, Prices, Progress, Quote, ToolError, ToolSpec, Toolkit, Usage};
 use engine_pdf::{mathpix, Cancel, Document};
 use serde_json::{json, Value};
 use std::collections::HashMap;
@@ -22,7 +25,7 @@ use std::sync::{Arc, LazyLock, Mutex};
 use std::time::{Duration, Instant};
 use zeroize::Zeroizing;
 
-/// `ocr_pdf` 一次最多识别几页；`web_fetch` 拿到的 PDF 读前几页。
+/// `web_fetch` 拿到的 PDF 读前几页。
 pub const MAX_PAGES: usize = 20;
 /// 一次最多附几张页图（`pdf_read` 一次最多 20 页）。
 const MAX_IMAGES: usize = 20;
@@ -113,9 +116,10 @@ impl Approve for NoApprove {
     }
 }
 
-/// 调一个 `pdf_*` 工具（在工作线程里调：引擎的 PDF 不跨线程）。`images` 是这次最多附几张页图（看不了图是 0），
-/// `progress` 收「已读取第 3 页。」这样的一句，`cancel` 是这一步的停止。给回给模型的话和要附的页图。
-pub fn call(ctx: &ToolContext, name: &str, input: &Value, images: usize, cancel: &Cancel, progress: &dyn Fn(String)) -> Result<(String, Vec<ImageInput>), String> {
+/// 调一个只读的 `pdf_*` 工具或 `pdf_mathpix_quote`（在工作线程里调：引擎的 PDF 不跨线程）。`images` 是这次最多附几张
+/// 页图（看不了图是 0），`progress` 收「已读取第 3 页。」这样的一句，`cancel` 是这一步的停止，`mathpix` 是这个任务的
+/// Mathpix（报价要它的账本）。给回给模型的话和要附的页图。`pdf_mathpix` 不走这里（要先问，见 [`mathpix_prepare`]）。
+pub fn call(ctx: &ToolContext, name: &str, input: &Value, images: usize, cancel: &Cancel, progress: &dyn Fn(String), mathpix: Option<&Mathpix>) -> Result<(String, Vec<ImageInput>), String> {
     let images = images.min(MAX_IMAGES);
     let mut args = input.clone();
     if let Some(args) = args.as_object_mut().filter(|_| name == super::PDF_READ) {
@@ -137,9 +141,137 @@ pub fn call(ctx: &ToolContext, name: &str, input: &Value, images: usize, cancel:
         progress(p.message);
     };
     let (files, prices) = (PeckFiles(ctx), Prices::new());
-    let engine = Ctx { cancel, keys: &NoKeys, files: &files, approve: &NoApprove, prices: &prices, progress: &report };
-    let out = kit(images).call(name, &args, &engine).map_err(|e| failure(&e))?;
+    let (kit, keys): (Arc<Toolkit<mathpix::Options>>, &dyn Keys) = if name == super::PDF_MATHPIX_QUOTE {
+        let m = mathpix.ok_or_else(no_mathpix)?;
+        (m.kit(), m)
+    } else {
+        (kit(images), &NoKeys)
+    };
+    let engine = Ctx { cancel, keys, files: &files, approve: &NoApprove, prices: &prices, progress: &report };
+    let out = kit.call(name, &args, &engine).map_err(|e| failure(&e))?;
     Ok(finish(ctx, name, out, images > 0))
+}
+
+/// 这个任务手上的 Mathpix（v1.4.0 Phase 3）：TOOL KEYS 里两样都填了，或模拟模式（用引擎的假 Mathpix，不联网、不记账）。
+#[derive(Clone)]
+pub struct Mathpix {
+    id: Zeroizing<String>,
+    key: Zeroizing<String>,
+    mock: bool,
+}
+
+impl Mathpix {
+    pub fn of(keys: &crate::gateway::search::Keys) -> Option<Self> {
+        if keys.mock {
+            return Some(Self { id: Zeroizing::new(String::new()), key: Zeroizing::new(String::new()), mock: true });
+        }
+        keys.mathpix.as_ref().map(|(id, key)| Self { id: id.clone(), key: key.clone(), mock: false })
+    }
+
+    /// 每次一份（模拟的假 Mathpix 记着收到的请求，不跨调用留着）。
+    fn kit(&self) -> Arc<Toolkit<mathpix::Options>> {
+        let mut options = mathpix::Options { app: "Peck".into(), ledger: ledger(), ..Default::default() };
+        if self.mock {
+            options.transport = Arc::new(mathpix::FakeTransport::echo());
+        }
+        Arc::new(engine_pdf::tools::toolkit_with_mathpix(options))
+    }
+}
+
+impl Keys for Mathpix {
+    fn get(&self, name: &str) -> Option<Zeroizing<String>> {
+        match name {
+            "mathpix_app_id" => Some(self.id.clone()),
+            "mathpix_app_key" => Some(self.key.clone()),
+            _ => None,
+        }
+    }
+}
+
+/// 花钱的账本：正式版用所有 App 共用的那份（引擎的规矩按它算、也记在那）；开发版、测试、隔离的数据目录记在
+/// Peck 自己的数据目录下（引擎的规矩：App 的开发版和测试不碰共用的账本）。
+fn ledger() -> Ledger {
+    if cfg!(debug_assertions) || std::env::var_os("PECK_DATA_DIR").is_some() {
+        Ledger::At(crate::mode::app_data_dir())
+    } else {
+        Ledger::Shared
+    }
+}
+
+fn no_mathpix() -> String {
+    "这个任务没有 Mathpix（设置 → PROVIDERS → TOOL KEYS 填两样 Key 才有）。用 pdf_read、pdf_ocr。".into()
+}
+
+/// 准备好的一次 `pdf_mathpix`：参数校验过、本机报过价、定了要不要问。
+pub struct MathpixCall {
+    kit: Arc<Toolkit<mathpix::Options>>,
+    prepared: Prepared,
+    mathpix: Mathpix,
+}
+
+/// `pdf_mathpix` 第一步（工作线程里，不联网）：校验参数、在本机报价、照共用的账本定要不要问站主。
+pub fn mathpix_prepare(ctx: &ToolContext, input: &Value, mathpix: &Mathpix) -> Result<MathpixCall, String> {
+    let kit = mathpix.kit();
+    let (files, prices) = (PeckFiles(ctx), Prices::new());
+    let progress = |_: Progress| {};
+    let engine = Ctx { cancel: &Cancel::new(), keys: mathpix, files: &files, approve: &NoApprove, prices: &prices, progress: &progress };
+    let prepared = kit.prepare(super::PDF_MATHPIX, input, &engine).map_err(|e| failure(&e))?;
+    Ok(MathpixCall { kit, prepared, mathpix: mathpix.clone() })
+}
+
+impl MathpixCall {
+    /// 照花钱的规矩要先问站主。
+    pub fn needs_confirm(&self) -> bool {
+        self.prepared.needs_confirm()
+    }
+
+    /// 审批卡片：标题（哪份、几页、多少钱）和为什么问（一个小标签）。
+    pub fn card(&self) -> (String, String) {
+        let args = self.prepared.args();
+        let file = args["file"].as_str().unwrap_or("");
+        let mut pages: Vec<u32> = args["pages"].as_array().into_iter().flatten().filter_map(|p| p.as_u64().map(|p| p as u32)).collect();
+        pages.sort_unstable();
+        pages.dedup();
+        let usd = self.prepared.quote().map(|q| q.usd).unwrap_or(0.0);
+        // 页码连成一段时「第 1–120 页」就说清了几页；不连续的再补一个页数。
+        let list = page_list(&pages);
+        let count = if list.contains('、') { format!(" · {} 页", pages.len()) } else { String::new() };
+        let title = format!("用 Mathpix 识别 {file} 第 {list} 页{count} · ${usd:.3}");
+        let why = match self.prepared.why() {
+            Some(Why::Over { .. }) => "一次超过 $0.5".to_string(),
+            Some(Why::Day { .. }) => "24 小时合计超过 $5".to_string(),
+            Some(Why::UnknownCost) => "算不出花多少".to_string(),
+            None => "要你确认".to_string(),
+        };
+        (title, why)
+    }
+
+    /// 为什么要问的整句（给模型看，问不了时用）。
+    pub fn why(&self) -> String {
+        self.prepared.why().map(|w| w.to_string()).unwrap_or_default()
+    }
+
+    /// 站主点了 ALLOW。
+    pub fn approve(mut self) -> Self {
+        self.prepared = self.prepared.approve();
+        self
+    }
+
+    /// 第二步：只上传选中的那几页、等 Mathpix 认完、取回（要问的得先 [`approve`](Self::approve)，不然一个请求都不发）。
+    /// 给回给模型的话和这次真花的（上传后失败的也算）；模拟的不算钱。
+    pub fn run(self, ctx: &ToolContext, cancel: &Cancel, progress: &dyn Fn(String)) -> (Result<String, String>, Option<Usage>) {
+        let report = |p: Progress| progress(p.message);
+        let (files, prices) = (PeckFiles(ctx), Prices::new());
+        let engine = Ctx { cancel, keys: &self.mathpix, files: &files, approve: &NoApprove, prices: &prices, progress: &report };
+        let real = |u: Option<Usage>| u.filter(|_| !self.mathpix.mock);
+        match self.kit.run(self.prepared, &engine) {
+            Ok(mut out) => {
+                let usage = real(out.usage.take());
+                (Ok(finish(ctx, super::PDF_MATHPIX, out, false).0), usage)
+            }
+            Err(e) => (Err(failure(&e)), real(e.usage.map(|u| *u))),
+        }
+    }
 }
 
 /// 引擎的错误 → 给模型的一句（原因 + 下一步）。
@@ -240,20 +372,9 @@ pub fn read_text(ctx: &ToolContext, file: &Path) -> Result<String, String> {
     }
     let pages: Vec<u32> = (1..=total.min(MAX_PAGES as u32)).collect();
     let input = json!({ "file": file.to_string_lossy(), "pages": pages, "images": false });
-    let (text, _) = call(ctx, super::PDF_READ, &input, 0, &Cancel::new(), &|_| {})?;
+    let (text, _) = call(ctx, super::PDF_READ, &input, 0, &Cancel::new(), &|_| {}, None)?;
     let shown = if pages.len() == 1 { "第 1 页".to_string() } else { format!("第 1–{} 页", pages.len()) };
     Ok(format!("共 {total} 页，下面是{shown}。\n\n{text}"))
-}
-
-/// `ocr_pdf`（Phase 3 换掉）：模型给的 `path`、`pages` → 显示路径、总页数、要识别的页、只有这几页的一份 PDF。
-pub fn split_pages(ctx: &ToolContext, input: &Value) -> Result<(String, u32, Vec<u32>, Vec<u8>), String> {
-    let raw = str_arg(input, "path").ok_or("缺 path。")?;
-    let file = resolve(ctx, raw)?;
-    let doc = Document::open(&file).map_err(|e| e.to_string())?;
-    let total = doc.page_count();
-    let pages = engine_pdf::pages::parse(str_arg(input, "pages"), total, MAX_PAGES).map_err(|e| e.to_string())?;
-    let part = doc.split(&pages, &Cancel::new()).map_err(|e| e.to_string())?;
-    Ok((ctx.rel(&file), total, pages, part))
 }
 
 #[cfg(test)]
@@ -300,7 +421,7 @@ mod tests {
         use engine_pdf::samples::Sample;
 
         fn read(ctx: &ToolContext, input: Value, images: usize) -> Result<(String, Vec<ImageInput>), String> {
-            call(ctx, super::super::super::PDF_READ, &input, images, &Cancel::new(), &|_| {})
+            call(ctx, super::super::super::PDF_READ, &input, images, &Cancel::new(), &|_| {}, None)
         }
 
         /// 读哪些文件照 `read_file`：项目里的、这个任务落盘的能读，项目外、`..` 不行；坏的、加密的、不是 PDF 的说得清。

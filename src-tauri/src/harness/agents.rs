@@ -104,10 +104,10 @@ impl Kind {
             // 和主角色一样（联网搜索、读 Skill、派 explorer / searcher、MCP 在循环里按情况加）；不问站主、不写清单和记忆。
             Kind::Member => vec![LIST_DIRECTORY, READ_FILE, SEARCH_TEXT, FIND_FILES, WRITE_FILE, WRITE_PATCH, BASH_RUN, BASH_BACKGROUND, SEARCH_TASKS, SCREENSHOT_APP, SCREENSHOT_PAGE, WEB_FETCH, READ_NOTEBOOK],
         };
-        // 读 PDF（v1.4.0，engine-pdf 的只读工具）各类都有；`ocr_pdf` 没填 Mathpix 的 Key 时在循环里去掉，`pdf_render`
-        // 看不了图的模型没有（`for_model`）。
+        // 读 PDF（v1.4.0，engine-pdf 的工具）各类都有：Mathpix 那两个没填 Key 时在循环里去掉（要先问站主的子代理不问、
+        // 直接拒），`pdf_render` 看不了图的模型没有（`for_model`）。
         names.extend(PDF_TOOLS);
-        names.push(OCR_PDF);
+        names.extend(MATHPIX_TOOLS);
         names
     }
 

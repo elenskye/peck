@@ -122,7 +122,7 @@ const Archive: React.FC<Props> = ({ onOpenArchived, onRestoreArchived, onDeleteA
 
 const KEY_STATE: Record<string, string | undefined> = { unloaded: "在读钥匙串", unavailable: "钥匙串没授权" };
 
-/** 不是 AI 供应商的 Key（和后端 `OTHER_KEYS` 对应）：Tavily 是 Peck Loop 联网搜索的备用；Mathpix 是 `ocr_pdf`，两样都填了才给模型这个工具。 */
+/** 不是 AI 供应商的 Key（和后端 `OTHER_KEYS` 对应）：Tavily 是 Peck Loop 联网搜索的备用；Mathpix 是 `pdf_mathpix`（engine-pdf），两样都填了才给模型。 */
 const TOOL_KEYS = [
   { id: "tavily", name: "Tavily" },
   { id: "mathpix_id", name: "Mathpix App ID", hint: "粘贴 Mathpix 的 App ID" },

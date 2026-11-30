@@ -137,6 +137,10 @@ export function peckDemo(runId: string, files: Record<string, string>, prompt = 
       tool("c2p", "pdf_read", "read", "读 docs/spec.pdf（第 1–2 页）", { file: "docs/spec.pdf", pages: [1, 2] }),
       { type: "tool_call.output_delta", callId: "c2p", text: "已读取第 1 页。\n" },
       done("c2p", "## 第 1 页\n\nNotebook spec: titles stay short.\n\n## 第 2 页\n\n本页没有可用的完整文字。\n\n附了 2 张页图（第 1–2 页），在这一轮工具结果后面。"),
+      // Mathpix 照引擎的花钱规矩：一次超过 $0.5 才问，卡片只有 ALLOW、DENY。
+      tool("c2m", "pdf_mathpix", "read", "用 Mathpix 识别 docs/spec.pdf（第 1–120 页）", { file: "docs/spec.pdf", pages: Array.from({ length: 120 }, (_, i) => i + 1) }),
+      { type: "approval.requested", requestId: "approve-m", callId: "c2m", kind: "read", title: "用 Mathpix 识别 docs/spec.pdf 第 1–120 页 · $0.600", highRisk: false, options: ["allow_once", "deny_once"], reason: "一次超过 $0.5" },
+      done("c2m", "## 第 1 页\n\n$$\\int_0^1 x^2\\,dx = \\tfrac13$$\n\n（120 页的识别结果，全文见附件。）"),
     ],
     [
       context(o, 1300, 3200),

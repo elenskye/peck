@@ -35,8 +35,8 @@ regex = "^1.13.1"
 dom_smoothie = "^0.18.2"
 dom_query = { version = "^0.28.0", features = ["markdown"] }
 encoding_rs = "^0.8.44"
-# 读 PDF（v1.4.0）：engine-pdf 的工具包（只读工具，Phase 3 接 Mathpix）。不开 pdfium。
-engine-pdf = { git = "https://github.com/elenskye/engine-pdf", tag = "v0.10.0" }
+# 读 PDF（v1.4.0）：engine-pdf 的工具包（只读工具 + Mathpix；`fake` 给模拟模式的假 Mathpix）。不开 pdfium。
+engine-pdf = { git = "https://github.com/elenskye/engine-pdf", tag = "v0.10.0", features = ["fake"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 security-framework = "3"

@@ -125,7 +125,7 @@ PECK_DATA_DIR=$T/data PECK_SHADOW_ROOT=$T/shadow \
   - 原生联网搜索：同一个模块的 `live_web_search`（参数同上，只认有原生搜索的模型）：一次带着 Peck 的工具让它搜，一次把带搜索原件的回答放回去再问一句（验回放）。
   - Peck 的 `web_search`：`gateway::search` 的 `live_tavily`（`PECK_TAVILY_KEY`）、`live_deepseek`（`PECK_DEEPSEEK_KEY`），各搜一次。
   - WebKit 读网页（联网、不花钱）：`harness::tools::web` 的 `live_webkit_reads_todomvc`（公开的 JS 页面经代理读到正文）、`live_webkit_cannot_reach_local_services_by_name`（`localtest.me` 解析到本机：图片、fetch、WebSocket 都到不了本机服务，证明连接走了代理）。改了 `web_render.js`、`socks.rs` 跑一次。
-  - Mathpix（`ocr_pdf`）：`gateway::mathpix` 的 `live_mathpix`，`PECK_MATHPIX_ID`、`PECK_MATHPIX_KEY`（Key 目录的 `mathpix` 第一行、第二行）、`PECK_LIVE_PDF`（一两页的 PDF，按页收费）：识别一次、确认它那边删掉了。
+  - Mathpix（`pdf_mathpix`）：客户端在 engine-pdf 里，真跑用引擎的 `live_mathpix_mixed_page_8`（见引擎 `HANDOFF.md`「Mathpix 真跑」，样本第 8 页 $0.005，记进所有 App 共用的账本）；Peck 这边在正式版里真跑一次（看卡片、点 DENY 没请求、第 8 页直接跑）。
   - 划文件：同一个模块的 `live_ploop_workers_split_files`，参数同下（`PECK_LIVE_SUB_MODEL` 是 worker）：主角色派两个 worker 各建一个文件，主角色最多 5 轮、worker 各 2 轮。
   - PLOOP 子代理：`harness::r#loop` 的 `live_ploop_spawns_explorers`。`PECK_LIVE_KEYS`、`PECK_LIVE_MODEL`（主角色）、`PECK_LIVE_SUB_MODEL`（explorer）：在临时项目里让主角色一次派两个 explorer、等报告、收尾（主角色约 3 次请求，explorer 各 2–3 次）。
   - CLI：`gateway::engines::{codex,claude_code,muse,acp}` 的 `live_small_task`。`PECK_LIVE_CODEX` / `PECK_LIVE_CLAUDE` / `PECK_LIVE_MUSE` / `PECK_LIVE_ACP`（`cli/bin/…`）、`PECK_LIVE_CWD`、`PECK_LIVE_PROMPT`，可选 `PECK_LIVE_MODE`、`PECK_LIVE_CONFIG_DIR`、`PECK_LIVE_MCP`、`PECK_LIVE_MODEL`、`PECK_LIVE_EFFORT`、`PECK_LIVE_LOG=<文件>`、`PECK_LIVE_TRUST=1`（带信任开关）、`PECK_LIVE_APPEND=<一句话>`（第一步工具开始时追加这一句，验中途插话）。审批一律批准一次，提问答「好」。

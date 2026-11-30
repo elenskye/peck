@@ -559,6 +559,7 @@ const TITLE_RULES: Array<[RegExp, string | ((...m: string[]) => string)]> = [
   [/^在 (.*) 里找「(.*)」$/s, "Find “$2” in $1"],
   [/^识别 (.*)$/s, "OCR $1"],
   [/^用 Mathpix 识别 (.*)$/s, "Mathpix OCR $1"],
+  [/^Mathpix 报价 (.*)$/s, "Mathpix quote $1"],
   [/^看 (.*)$/s, "List $1"],
   [/^读 Skill (\S+) 的 (.*)$/s, "Read skill $1 · $2"],
   [/^读 Skill (.*)$/s, "Read skill $1"],

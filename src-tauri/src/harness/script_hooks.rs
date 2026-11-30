@@ -72,7 +72,7 @@ pub fn claude_name(tool: &str) -> Option<&'static str> {
     use super::tools::*;
     Some(match tool {
         BASH_RUN | BASH_BACKGROUND => "Bash",
-        READ_FILE | OCR_PDF | READ_NOTEBOOK | PDF_INFO | PDF_READ | PDF_RENDER | PDF_OCR | PDF_FIND | PDF_OUTLINE | PDF_ANNOTATIONS | PDF_FIELDS => "Read",
+        READ_FILE | READ_NOTEBOOK | PDF_MATHPIX_QUOTE | PDF_MATHPIX | PDF_INFO | PDF_READ | PDF_RENDER | PDF_OCR | PDF_FIND | PDF_OUTLINE | PDF_ANNOTATIONS | PDF_FIELDS => "Read",
         WRITE_FILE => "Write",
         WRITE_PATCH | APPLY_PATCH => "Edit",
         SEARCH_TEXT => "Grep",

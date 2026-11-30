@@ -31,7 +31,7 @@ impl KeyGroup {
 
 /// 不是 AI 的 Key：（id，名字）。加一个就是在这里加一行，它自动进「其他」那一包。
 /// Tavily（v1.1.1）：Peck Loop 联网搜索的备用（没有原生搜索的模型用，见 `gateway/search.rs`）。
-/// Mathpix（v1.1.4）：Peck Loop 的 `ocr_pdf`（识别扫描件、公式、表格），两样都填了才给这个工具。
+/// Mathpix（v1.1.4）：Peck Loop 的 `pdf_mathpix_quote`、`pdf_mathpix`（engine-pdf 的，认公式、表格），两样都填了才给。
 pub const OTHER_KEYS: &[(&str, &str)] = &[("tavily", "Tavily"), ("mathpix_id", "Mathpix App ID"), ("mathpix_key", "Mathpix App Key")];
 
 /// 这个 Key 归哪一包；不认识的是 None。

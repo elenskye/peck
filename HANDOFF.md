@@ -1,13 +1,15 @@
 # 当前交接
 
-更新：2026-11-30。正式版 **v1.3.0**（已装，没推）；**v1.4.0** 在做：Phase 1、2 做完（计划在 roadmap「Phase」）。
+更新：2026-11-30。正式版 **v1.3.0**（已装，没推）；**v1.4.0** 在做：Phase 1–3 做完（计划在 roadmap「Phase」）。
 
 ## 在做（1.4.0）
 
 - **Phase 1 对照基线**：engine-pdf 改钉 engine-core `v0.5.0`（engine-pdf `20f0152`，`check.sh` 过）。旧 `read_pdf` 的输出（照原样跑它的 JXA）存在 engine-pdf 的 `local/runs/v1.0.0/peck-baseline/`：引擎样本 14 份 + `local/pdf` 10 份 + `local/scans` 8 份，共 399 页。
 - **Phase 2 换读取**：`read_pdf` 和 JXA 删了，换成 engine-pdf 的 8 个只读工具（`pdf.rs` 只接线：读文件照 `read_file` 的边界、页图按窗口、附件落盘、进度推成这一步的输出、按停在下一页停）；子代理各类、ONE SHOT、Hook 名（都算 `Read`）、一批同时跑、`web_fetch` 拿到的 PDF 都跟着换；`ocr_pdf` 的拆页、数页改用引擎（Phase 3 整个换）。界面的步骤标题加了 PDF 那几种的英文（`agentView.ts`）。
 - **对照结果**（引擎命令行，和 Peck 同一份工具包、不开 PDFium）：399 页里 398 页逐字一样；不一样的一页是 `garbled-synthetic.pdf`，旧版给了 26 个私用区乱码，引擎认出不可用、标「没有可用的完整文字」并附页图。旧版出图的 29 页里 26 页照样出图，3 页现在认成空白页不出图（照引擎 `decisions/0007`）；有文字层的页现在也附图（同一条，按窗口封顶）。坏文件、加密、不是 PDF 各有一句明确的错。`mixed` 的扫描页本机识别出字（不联网）。
-- **新依赖**：`engine-pdf`（git tag `v0.10.0`，dev 开 `samples`）。开发时 `Cargo.toml` 末尾的 `[patch."https://github.com/elenskye/engine-pdf"]` 指本机的 engine-pdf；Phase 5 改钉推上去的 `v1.0.0`、删掉这一段才能装正式版。
+- **Phase 3 换 Mathpix**：`ocr_pdf` 和 `gateway/mathpix.rs` 删了，换成引擎的 `pdf_mathpix_quote`（免费、本机，能同时跑）和 `pdf_mathpix`。识别照引擎的花钱规矩：先本机报价、照共用账本定要不要问，要问的弹卡片（只有 ALLOW、DENY），DENY 一个请求都不发；ONE SHOT、子代理要问的直接拒。账本正式版用所有 App 共用的那份，开发版、测试、`PECK_DATA_DIR` 记在 Peck 的数据目录下。模拟模式用引擎的 `FakeTransport::echo()`。
+- **按停传到引擎**（Phase 3 顺手补的）：以前一批同时跑的只读工具、单独跑的读取都不看停止信号；现在读 PDF、Mathpix 按停后引擎在下一页停，那一步记「已停止」（110 页的测试 0.25 秒停下）。别的只读工具（读网页、读文件）照旧等它们自己完。
+- **新依赖**：`engine-pdf`（git tag `v0.10.0`，开 `fake`；dev 再开 `samples`）。开发时 `Cargo.toml` 末尾的 `[patch."https://github.com/elenskye/engine-pdf"]` 指本机的 engine-pdf；Phase 5 改钉推上去的 `v1.0.0`、删掉这一段才能装正式版。
 - 验过的：后端全量 390 个过（17 个要真跑的照例跳过），`pnpm check` 过；`?mock` 里 PDF 那一步的标题（Read docs/spec.pdf (p. 1–2)）、展开的结果看过，控制台没报错。
 
 ## 没验的
@@ -16,7 +18,7 @@
 - 真模型：PLOOP 在 AUTO 下自己 `git commit`、Git Plan 多仓库的问法、CLI 的多仓库提交；照不照五栏写交接摘要；动手和收尾的提醒只有假模型的测试。
 - 进程清理只在 Claude Code 上真跑过，Codex、Muse、Grok 没有。
 - Gemini 原生搜索、Vertex、百炼新加坡、Mathpix、通知横幅。
-- 读 PDF（v1.4.0）：真模型还没用过 `pdf_*` 工具（Phase 5 真跑）；正式版窗口里没读过 PDF。
+- 读 PDF（v1.4.0）：真模型还没用过 `pdf_*` 工具、真 Mathpix 没跑过（Phase 5 真跑）；正式版窗口里没读过 PDF、没见过花钱的卡片（`?mock` 里看过）。
 
 ## 留给站主的
 
@@ -80,4 +82,4 @@
 
 ## 下一步
 
-Phase 3（换 Mathpix）：`pdf_mathpix_quote`、`pdf_mathpix` 接审批卡片和 TOOL KEYS，删 `gateway/mathpix.rs` 和 `ocr_pdf`（还在用的 `pdf::split_pages` 一起删）。
+Phase 4（engine-pdf 1.0，在引擎仓库）：转格式重试、审接口、全量回归、文档定稿、打 tag `v1.0.0`，然后等站主推。

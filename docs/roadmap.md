@@ -2,7 +2,7 @@
 
 ## 现在
 
-**v1.4.0** 在做（Phase 1、2 完成，见下面的 Phase 表）。上一版 **v1.3.0**（2026-11-29）：压缩上下文的交接摘要固定五栏（目标、已定的决策、踩过的坑、文件现在的状态、下一步），站主说过的话（含 ASK 的回答）压几次都原样带着；PLOOP 能改文件的任务轮数过半还一处没改时提醒它动手，主角色离轮数上限还剩 2 轮时提醒收尾，提示词写明收尾前跑原来的测试、不为了过去删改原来的测试；模型目录加百炼的 Qwen4 Max。这一版做过的评测框架已整个删掉（见「不做」）。
+**v1.4.0** 在做（Phase 1–3 完成，见下面的 Phase 表）。上一版 **v1.3.0**（2026-11-29）：压缩上下文的交接摘要固定五栏（目标、已定的决策、踩过的坑、文件现在的状态、下一步），站主说过的话（含 ASK 的回答）压几次都原样带着；PLOOP 能改文件的任务轮数过半还一处没改时提醒它动手，主角色离轮数上限还剩 2 轮时提醒收尾，提示词写明收尾前跑原来的测试、不为了过去删改原来的测试；模型目录加百炼的 Qwen4 Max。这一版做过的评测框架已整个删掉（见「不做」）。
 
 ## 定位
 
@@ -29,7 +29,7 @@ Peck 是只为站主、只在站主这台 Mac 上跑的个人 **Harness**：包�
 | --- | --- | --- | --- | --- |
 | 1 对照基线 | Claude Code | engine-pdf 改钉 engine-core `v0.5.0`。换之前用旧的 `read_pdf` 读引擎 `samples` 生成的全部样本和 `local/pdf` 的真实 PDF，记下每页的文字、哪几页出图、出错时的说法；`web_fetch` 拿到 PDF 的输出也记一份。存 engine-pdf 的 `local/runs/v1.0.0/`，不进 Git | 对照数据在案；engine-pdf `check.sh` 过 | 完成 |
 | 2 换读取 | Claude Code | `Cargo.toml` 依赖 engine-pdf（开发时 `[patch]` 指本机，dev 开 `samples`、`fake`）；`toolkit_with_mathpix` 注册 8 个只读工具。`Ctx`：`Files` 照 Peck 原来读文件的边界、加这次的附件，`Cancel` 接 STOP，`Progress` 进任务事件，页图附件给能看图的模型，长文字照旧落 spill。主角色、各类子代理、ONE SHOT 的工具表，一批同时跑、Hook 的名字、只读权限跟着换；`web_fetch` 拿到的 PDF 用引擎的 `read`。删 JXA、`read_pdf` 和它们的测试 | 和 Phase 1 对照：每页文字、出图的页一致（不一致的逐条写原因）；页码是物理页；扫描页断网 `pdf_ocr` 出字；读 PDF 不再起 `osascript`；`pnpm check`、改到的后端模块、`?mock` | 完成 |
-| 3 换 Mathpix | Claude Code | `pdf_mathpix_quote`、`pdf_mathpix`：TOOL KEYS 填了 Mathpix 才给（模拟模式也给），`Keys` 交 App ID、App Key。`prepare` 说要问时弹审批卡片（第几页、预计费用、为什么问），同意了才 `run`。交回的 `Usage` 照旧进任务花费和月花费上限；账本只由引擎记（正式版用共用账本、App 名 Peck，开发版和测试用 `Ledger::At`）。模拟模式注入 `FakeTransport::echo()`；删 `gateway/mathpix.rs` | 测试：拒绝零请求、只上传选中的页、结果标原页码、失败也记费、子代理不弹卡片；`?mock` 看卡片 | 未开始 |
+| 3 换 Mathpix | Claude Code | `pdf_mathpix_quote`、`pdf_mathpix`：TOOL KEYS 填了 Mathpix 才给（模拟模式也给），`Keys` 交 App ID、App Key。`prepare` 说要问时弹审批卡片（第几页、预计费用、为什么问），同意了才 `run`。交回的 `Usage` 照旧进任务花费和月花费上限；账本只由引擎记（正式版用共用账本、App 名 Peck，开发版和测试用 `Ledger::At`）。模拟模式注入 `FakeTransport::echo()`；删 `gateway/mathpix.rs` | 测试：拒绝零请求、只上传选中的页、结果标原页码、失败也记费、子代理不弹卡片；`?mock` 看卡片 | 完成 |
 | 4 engine-pdf 1.0 | Claude Code（在 engine-pdf 仓库，照它的规矩） | `mathpix::convert` 转不出来时重试一次。审公共接口（Rust、`web/`、`tools/*.json`）；只读查三家没有留下自己的 PDF 实现。全量回归：`check.sh` 三种配置、`local/checks/` 的真实文件核对、Mathpix 真跑样本第 8 页。终端跑 `engine-pdf tools`、`call`，代验 v0.7.0 那条。文档定稿：README、design、toolkit、CHANGELOG「v1.0.0」写清 App 升级要改什么。打 tag `v1.0.0` | `check.sh` 过；真实文件核对和以前一样；接口改动问过站主；tag 打了，**等站主推 engine-pdf 的 `main` 和 `v1.0.0`** | 未开始 |
 | 5 验收、收尾 | Claude Code（接管电脑） | Peck 改钉 `v1.0.0`、去掉 `[patch]`；正式版里过下面四个场景；升级测试、装正式版；Peck 和 engine-pdf 的文档、HANDOFF；起 Pith、Pomelo 两个会话 | 四个场景都过；真跑在授权内、记了账 | 未开始 |
 | 6 完全体 | Pith、Pomelo 各自的会话，本会话汇总 | 两边升补丁版、钉 `v1.0.0`（Pomelo 删掉自己的转格式重试）、回归、装正式版、代验各自那几条（两个会话错开用电脑）。回报后核对，engine-pdf 的用户验收清单全勾、版本表 v1.0.0 改成完成，总仓库 README、ROADMAP 跟着改 | 三家都钉 `v1.0.0`、正式版装好、清单全勾 | 未开始 |
@@ -82,4 +82,4 @@ Phase 5 的四个场景（正式版窗口）：
 
 | 版本 | 对象 | 模型 | 用了 | 做了什么 |
 | --- | --- | --- | ---: | --- |
-| v1.4.0 | （还没真跑） | | | Phase 1、2 只用了本机的样本和假模型 |
+| v1.4.0 | （还没真跑） | | | Phase 1–3 只用了本机的样本、假模型和引擎的假 Mathpix |

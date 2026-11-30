@@ -625,7 +625,7 @@ impl Run {
             names.push(tools::LOAD_SKILL);
         }
         self.pick_search(&mut names);
-        self.pick_ocr(&mut names);
+        self.pick_mathpix(&mut names);
         // 子代理（v1.1.2）：这个任务能派的几类，开头定好。
         self.kinds = self.offered_kinds();
         if !self.kinds.is_empty() {
@@ -1484,7 +1484,7 @@ impl Run {
             cancel: self.cancel_rx.clone(),
             vision: self.model_spec().is_some_and(|m| m.vision),
             pdf_images: self.pdf_images(),
-            ocr: self.config.search.mathpix(),
+            mathpix: tools::pdf::Mathpix::of(&self.config.search),
             sink: self.sink.clone(),
         }
     }
@@ -1494,10 +1494,10 @@ impl Run {
         self.model_spec().filter(|m| m.vision).map_or(0, |m| tools::pdf::image_budget(m.context_window))
     }
 
-    /// `ocr_pdf`（v1.1.4）：填了 Mathpix 的 Key 才给（模拟模式也给）。
-    fn pick_ocr(&self, names: &mut Vec<&'static str>) {
-        if self.config.search.mathpix().is_none() {
-            names.retain(|n| *n != tools::OCR_PDF);
+    /// Mathpix 那两个（v1.4.0，engine-pdf 的）：填了两样 Key 才给（模拟模式也给）。
+    fn pick_mathpix(&self, names: &mut Vec<&'static str>) {
+        if tools::pdf::Mathpix::of(&self.config.search).is_none() {
+            names.retain(|n| !tools::MATHPIX_TOOLS.contains(n));
         }
     }
 
@@ -1607,7 +1607,19 @@ impl Run {
             jobs.spawn(async move { (i, read_job(kit, call_id, name, input).await) });
         }
         let mut pictures: Vec<(usize, Vec<crate::gateway::ImageInput>)> = Vec::new();
-        while let Some(joined) = jobs.join_next().await {
+        loop {
+            // 站主按停：发停止，读 PDF 这类长的在下一页停（v1.4.0）；别的照旧等它们自己完。
+            let joined = tokio::select! {
+                biased;
+                j = jobs.join_next() => match j {
+                    Some(j) => j,
+                    None => break,
+                },
+                _ = self.ctl.until_interrupt(), if !self.ctl.interrupted => {
+                    let _ = self.cancel_tx.send(true);
+                    continue;
+                }
+            };
             let Ok((i, out)) = joined else { continue };
             self.charge(out.fee);
             self.emit(EventBody::ToolCallCompleted { call_id: calls[i].0.clone(), status: out.status, output: Some(out.text.clone()), exit_code: None, diff: vec![], duration_ms: Some(started.elapsed().as_millis() as u64) });
@@ -1855,7 +1867,15 @@ impl Run {
                 self.shots.extend(out.images);
                 (out.status, out.text, None, vec![])
             }
-            n if n == tools::WEB_FETCH || n == tools::OCR_PDF || n == tools::READ_NOTEBOOK || tools::PDF_TOOLS.contains(&n) => {
+            // 读 PDF、Mathpix 报价（v1.4.0）：读得久（本机识别、几百页的查找），按停要停得下来。
+            n if tools::PDF_TOOLS.contains(&n) || n == tools::PDF_MATHPIX_QUOTE => {
+                let job = read_job(self.read_kit(), call_id.to_string(), name.to_string(), input.clone());
+                let out = self.interruptible(job).await;
+                self.shots.extend(out.images);
+                (out.status, out.text, None, vec![])
+            }
+            tools::PDF_MATHPIX => self.pdf_mathpix(call_id, input).await,
+            tools::WEB_FETCH | tools::READ_NOTEBOOK => {
                 let out = read_job(self.read_kit(), call_id.to_string(), name.to_string(), input.clone()).await;
                 self.charge(out.fee);
                 self.shots.extend(out.images);
@@ -2282,7 +2302,7 @@ impl Run {
             names.push(tools::LOAD_SKILL);
         }
         names.retain(|n| !self.config.context.project.tools_off.iter().any(|t| t == n));
-        child.pick_ocr(&mut names);
+        child.pick_mathpix(&mut names);
         if matches!(kind, Kind::Searcher | Kind::Member) {
             if kind == Kind::Member {
                 names.push(tools::WEB_SEARCH);
@@ -2560,20 +2580,31 @@ impl Run {
     }
 
     async fn approve_as(&mut self, kind: ToolKind, call_id: &str, title: String, detail: String, high_risk: bool, reason: Option<String>) -> ApprovalDecision {
-        self.approvals += 1;
-        let request_id = format!("{}approve-{}", self.config.subtask.as_deref().unwrap_or(""), self.approvals);
         let options = if high_risk {
             vec![ApprovalDecision::AllowOnce, ApprovalDecision::DenyOnce]
         } else {
             vec![ApprovalDecision::AllowOnce, ApprovalDecision::AllowAlways, ApprovalDecision::DenyOnce]
         };
+        self.approve_with(kind, call_id, title, detail, high_risk, reason, options).await
+    }
+
+    /// 花钱的要站主批（v1.4.0 的 Mathpix）：只有 ALLOW、DENY，没有「总是」（引擎的花钱规矩只能更严、不能关）。
+    async fn approve_spend(&mut self, call_id: &str, title: String, reason: String) -> ApprovalDecision {
+        let options = vec![ApprovalDecision::AllowOnce, ApprovalDecision::DenyOnce];
+        self.approve_with(ToolKind::Read, call_id, title, String::new(), false, Some(reason), options).await
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    async fn approve_with(&mut self, kind: ToolKind, call_id: &str, title: String, detail: String, high_risk: bool, reason: Option<String>, options: Vec<ApprovalDecision>) -> ApprovalDecision {
+        self.approvals += 1;
+        let request_id = format!("{}approve-{}", self.config.subtask.as_deref().unwrap_or(""), self.approvals);
         self.emit(EventBody::ApprovalRequested {
             reason,
             request_id: request_id.clone(),
             call_id: Some(call_id.to_string()),
             kind,
             title,
-            detail: Some(detail),
+            detail: (!detail.is_empty()).then_some(detail),
             high_risk,
             options: options.clone(),
         });
@@ -2593,6 +2624,65 @@ impl Run {
             self.emit(EventBody::ApprovalResolved { request_id, decision, by: ResolvedBy::User });
         }
         decision
+    }
+
+    /// 跑一个看停止信号的工具（v1.4.0 读 PDF、Mathpix）：站主按停就发停止，引擎在下一页（或下一次查 Mathpix）停。
+    async fn interruptible<T>(&mut self, job: impl std::future::Future<Output = T>) -> T {
+        tokio::pin!(job);
+        loop {
+            tokio::select! {
+                biased;
+                r = &mut job => return r,
+                _ = self.ctl.until_interrupt(), if !self.ctl.interrupted => {
+                    let _ = self.cancel_tx.send(true);
+                }
+            }
+        }
+    }
+
+    /// `pdf_mathpix`（v1.4.0，engine-pdf）：先在本机报价、照所有 App 共用的账本定要不要问（一次超过 $0.5、算不出、
+    /// 24 小时合计超过 $5）；要问的弹卡片，站主点了 ALLOW 才上传，DENY 一个请求都不发。ONE SHOT、子代理问不了，直接拒。
+    /// 交回的用量（失败了花了的也算）进这个任务的花费；模拟模式不算钱。
+    async fn pdf_mathpix(&mut self, call_id: &str, input: &Value) -> (ToolStatus, String, Option<i32>, Vec<crate::gateway::event::FileDiff>) {
+        let Some(mathpix) = tools::pdf::Mathpix::of(&self.config.search) else {
+            return (ToolStatus::Denied, "这个任务没有 Mathpix（设置 → PROVIDERS → TOOL KEYS 填两样 Key 才有）。用 pdf_read、pdf_ocr。".into(), None, vec![]);
+        };
+        let (ctx, args, m) = (self.ctx.clone(), input.clone(), mathpix.clone());
+        let prepared = match tokio::task::spawn_blocking(move || tools::pdf::mathpix_prepare(&ctx, &args, &m)).await {
+            Ok(Ok(p)) => p,
+            Ok(Err(e)) => return (ToolStatus::Failed, e, None, vec![]),
+            Err(_) => return (ToolStatus::Failed, "Mathpix 报价出错了。".into(), None, vec![]),
+        };
+        let prepared = if prepared.needs_confirm() {
+            if self.config.oneshot || self.config.subtask.is_some() {
+                let why = prepared.why().trim_end_matches('。').to_string();
+                return (ToolStatus::Denied, format!("这次要先问站主（{why}），这里问不了，什么都没上传：交给主角色识别，或少选几页。"), None, vec![]);
+            }
+            let (title, reason) = prepared.card();
+            if !self.approve_spend(call_id, title, reason).await.allows() {
+                return (ToolStatus::Denied, "站主没批这次 Mathpix 识别，什么都没上传。换不花钱的做法（pdf_read、pdf_ocr），或问站主。".into(), None, vec![]);
+            }
+            prepared.approve()
+        } else {
+            prepared
+        };
+        let (cancel, watcher) = engine_cancel(&self.cancel_rx);
+        let (ctx, sink, id) = (self.ctx.clone(), self.sink.clone(), call_id.to_string());
+        let job = tokio::task::spawn_blocking(move || {
+            let progress = |text: String| {
+                sink.emit(EventBody::ToolCallOutputDelta { call_id: id.clone(), text: format!("{text}\n") });
+            };
+            prepared.run(&ctx, &cancel, &progress)
+        });
+        let joined = self.interruptible(job).await;
+        watcher.abort();
+        let (result, usage) = joined.unwrap_or_else(|_| (Err("Mathpix 识别出错了。".into()), None));
+        self.charge(usage.map(|u| Fee::Ocr(u.usd)));
+        match result {
+            Ok(text) => (ToolStatus::Ok, text, None, vec![]),
+            Err(_) if *self.cancel_rx.borrow() => (ToolStatus::Cancelled, "已停止。".into(), None, vec![]),
+            Err(e) => (ToolStatus::Failed, e, None, vec![]),
+        }
     }
 
     async fn bash(&mut self, call_id: &str, input: &Value) -> (ToolStatus, String, Option<i32>, Vec<crate::gateway::event::FileDiff>) {
@@ -2769,8 +2859,8 @@ struct ReadKit {
     vision: bool,
     /// 读 PDF 一次最多附几张页图（按这个模型的窗口，v1.1.12；看不了图是 0）。
     pdf_images: usize,
-    /// `ocr_pdf` 找谁（没填 Mathpix 的 Key 是空的）。
-    ocr: Option<crate::gateway::mathpix::Mathpix>,
+    /// 这个任务的 Mathpix（没填两样 Key、不是模拟模式时是空的）：`pdf_mathpix_quote` 照它的账本说要不要问。
+    mathpix: Option<tools::pdf::Mathpix>,
     /// 读 PDF 的进度推成这一步的输出（v1.4.0）。
     sink: EventSink,
 }
@@ -2803,6 +2893,18 @@ impl ReadOut {
     }
 }
 
+/// 引擎的停止（v1.4.0）：这一步的停止信号一亮，引擎读 PDF、等 Mathpix 时在下一页（下一次查询）停。用完 `abort` 掉后台那个。
+fn engine_cancel(rx: &watch::Receiver<bool>) -> (engine_pdf::Cancel, tokio::task::JoinHandle<()>) {
+    let cancel = engine_pdf::Cancel::new();
+    let (flag, mut rx) = (cancel.clone(), rx.clone());
+    let watcher = tokio::spawn(async move {
+        if rx.wait_for(|stop| *stop).await.is_ok() {
+            flag.cancel();
+        }
+    });
+    (cancel, watcher)
+}
+
 /// 跑一个只读工具（同时跑的那一批、单独跑的读 PDF / Notebook 都用）。
 async fn read_job(kit: ReadKit, call_id: String, name: String, input: Value) -> ReadOut {
     match name.as_str() {
@@ -2829,26 +2931,21 @@ async fn read_job(kit: ReadKit, call_id: String, name: String, input: Value) -> 
             }
         }
         // 读 PDF（v1.4.0，engine-pdf）：在工作线程里跑；STOP 经引擎的 `Cancel` 停在下一页，读到第几页推成这一步的输出。
-        n if tools::PDF_TOOLS.contains(&n) => {
-            let cancel = engine_pdf::Cancel::new();
-            let watcher = {
-                let (cancel, mut rx) = (cancel.clone(), kit.cancel.clone());
-                tokio::spawn(async move {
-                    if rx.wait_for(|stop| *stop).await.is_ok() {
-                        cancel.cancel();
-                    }
-                })
-            };
-            let (ctx, images, sink) = (kit.ctx.clone(), kit.pdf_images, kit.sink.clone());
+        n if tools::PDF_TOOLS.contains(&n) || n == tools::PDF_MATHPIX_QUOTE => {
+            let (cancel, watcher) = engine_cancel(&kit.cancel);
+            let (ctx, images, sink, mathpix) = (kit.ctx.clone(), kit.pdf_images, kit.sink.clone(), kit.mathpix.clone());
             let r = tokio::task::spawn_blocking(move || {
                 let progress = |text: String| {
                     sink.emit(EventBody::ToolCallOutputDelta { call_id: call_id.clone(), text: format!("{text}\n") });
                 };
-                tools::pdf::call(&ctx, &name, &input, images, &cancel, &progress)
+                tools::pdf::call(&ctx, &name, &input, images, &cancel, &progress, mathpix.as_ref())
             })
             .await
             .unwrap_or_else(|_| Err("读 PDF 出错了。".into()));
             watcher.abort();
+            if r.is_err() && *kit.cancel.borrow() {
+                return ReadOut::of(ToolStatus::Cancelled, "已停止。".into());
+            }
             ReadOut::from(r)
         }
         tools::READ_NOTEBOOK => {
@@ -2856,7 +2953,6 @@ async fn read_job(kit: ReadKit, call_id: String, name: String, input: Value) -> 
             let r = tokio::task::spawn_blocking(move || tools::notebook::read_notebook(&ctx, &input, vision)).await.unwrap_or_else(|_| Err("读 Notebook 出错了。".into()));
             ReadOut::from(r)
         }
-        tools::OCR_PDF => ocr_job(kit, input).await,
         tools::READ_FILE if tools::fs::is_image(&input) => {
             let (ctx, vision) = (kit.ctx.clone(), kit.vision);
             let r = tokio::task::spawn_blocking(move || tools::fs::read_image(&ctx, &input, vision)).await.unwrap_or_else(|_| Err("读图出错了。".into()));
@@ -2869,44 +2965,6 @@ async fn read_job(kit: ReadKit, call_id: String, name: String, input: Value) -> 
             ReadOut::of(if r.ok { ToolStatus::Ok } else { ToolStatus::Failed }, r.text)
         }
     }
-}
-
-/// `ocr_pdf`（v1.1.4）：在本机把要读的几页拆成一份小 PDF，只把它送 Mathpix；识别成了按页记费用。
-async fn ocr_job(kit: ReadKit, input: Value) -> ReadOut {
-    let Some(mathpix) = kit.ocr.clone() else {
-        return ReadOut::of(ToolStatus::Denied, "这个任务没有 Mathpix（设置 → PROVIDERS → TOOL KEYS 填 Key 才有）。用 pdf_read、pdf_ocr。".into());
-    };
-    let ctx = kit.ctx.clone();
-    let prepared = tokio::task::spawn_blocking(move || -> Result<(String, u32, Vec<u32>, PathBuf), String> {
-        let (rel, total, pages, bytes) = tools::pdf::split_pages(&ctx, &input)?;
-        std::fs::create_dir_all(&ctx.spill_dir).map_err(|e| format!("拆不了页：{e}"))?;
-        let n = ctx.spill_count.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1;
-        let part = ctx.spill_dir.join(format!("{n}-mathpix.pdf"));
-        std::fs::write(&part, bytes).map_err(|e| format!("拆不了页：{e}"))?;
-        Ok((rel, total, pages, part))
-    })
-    .await
-    .unwrap_or_else(|_| Err("拆页出错了。".into()));
-    let (rel, total, pages, part) = match prepared {
-        Ok(p) => p,
-        Err(e) => return ReadOut::of(ToolStatus::Failed, e),
-    };
-    let result = mathpix.convert(&part, kit.cancel.clone()).await;
-    let _ = std::fs::remove_file(&part);
-    let (text, removed) = match result {
-        Ok(t) => t,
-        Err(e) => return ReadOut::of(ToolStatus::Failed, format!("Mathpix 没识别成：{e}")),
-    };
-    let removed = removed.map(|why| format!("\n（Mathpix 那边的这几页没删成：{why}；要删请站主到 Mathpix 的控制台）")).unwrap_or_default();
-    let real = matches!(mathpix, crate::gateway::mathpix::Mathpix::Real { .. });
-    let fee = real.then_some(pages.len() as f64 * crate::gateway::mathpix::PRICE_PER_PAGE);
-    let (first, last) = (pages[0], pages[pages.len() - 1]);
-    let shown = if first == last { format!("第 {first} 页") } else if pages.len() as u32 == last - first + 1 { format!("第 {first}–{last} 页") } else { format!("{} 页", pages.len()) };
-    let cost = fee.map(|f| format!("，${f:.3}")).unwrap_or_default();
-    let body = tools::clip_bytes(text.trim(), 100 * 1024);
-    let cut = if body.len() < text.trim().len() { "\n（超过 100KB，后面截掉了；少要几页再识别）" } else { "" };
-    let out = format!("{rel}：共 {total} 页，Mathpix 识别了{shown}（{} 页{cost}）。公式用 $…$ / $$…$$，表格是 LaTeX 的 tabular。\n\n{body}{cut}{removed}", pages.len());
-    ReadOut { status: ToolStatus::Ok, text: out, fee: fee.map(Fee::Ocr), images: vec![] }
 }
 
 /// Peck 的 `web_search` 搜一次：按顺序试，搜成了带上这一次的费用。
@@ -4869,6 +4927,37 @@ mod tests {
         assert_eq!(results, 2);
     }
 
+    /// 读 PDF 时按停（v1.4.0）：停止信号传到引擎，这一步记「已停止」、任务停下（110 页里一半是扫描页，不停要识别一分钟）。
+    #[cfg(target_os = "macos")]
+    #[tokio::test]
+    async fn interrupting_a_pdf_read_stops_the_engine() {
+        let (tx, rx) = watch::channel(false);
+        let (cancel, watcher) = engine_cancel(&rx);
+        tx.send(true).unwrap();
+        for _ in 0..50 {
+            if cancel.is_cancelled() {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        assert!(cancel.is_cancelled(), "停止信号传到引擎");
+        watcher.abort();
+
+        let p = TempProject::new();
+        let mixed = engine_pdf::Document::from_bytes(&engine_pdf::samples::Sample::Mixed.generate().unwrap()).unwrap();
+        let pages: Vec<u32> = (0..11).flat_map(|_| 1..=10).collect();
+        std::fs::write(p.dir.join("big.pdf"), mixed.split(&pages, &engine_pdf::Cancel::new()).unwrap()).unwrap();
+        let model = Arc::new(ScriptedModel::new("deepseek/deepseek-flash", vec![turn("", vec![("pdf_find", json!({"file": "big.pdf", "query": "nothing like this here"}))])], Duration::ZERO));
+        let backend = PeckBackend::new(model, config(&p, "deepseek/deepseek-flash"), vec![]);
+        let (outcome, events) = drive(&backend, task(&p, PermissionLevel::Plan, "找"), |e| match e {
+            EventBody::ToolCallStarted { name, .. } if name == "pdf_find" => Some(Control::Interrupt),
+            _ => None,
+        })
+        .await;
+        assert_eq!(outcome.reason, TurnEndReason::Interrupted);
+        assert!(events.iter().any(|e| matches!(e.body, EventBody::ToolCallCompleted { status: ToolStatus::Cancelled, .. })), "{:?}", types(&events));
+    }
+
     #[tokio::test]
     async fn steering_text_goes_into_the_next_request_and_history_resumes() {
         let p = TempProject::new();
@@ -4923,7 +5012,8 @@ mod tests {
     }
 
     /// 读 Notebook、PDF（v1.4.0 读 PDF 换成 engine-pdf）：一批同时跑，Notebook 和 PDF 的图按调用的顺序附在这一轮工具
-    /// 结果后面，`pdf_read` 一次附几张照模型的窗口，进度推成那一步的输出；`ocr_pdf` 拆页用引擎的，模拟模式下不联网、不记费用。
+    /// 结果后面，`pdf_read` 一次附几张照模型的窗口，进度推成那一步的输出；`pdf_mathpix` 一页不到门槛、直接跑，
+    /// 模拟模式下用引擎的假 Mathpix，不联网、不记费用。
     #[cfg(target_os = "macos")]
     #[tokio::test]
     async fn notebooks_and_pdfs_are_read_with_images_after_the_results() {
@@ -4938,7 +5028,7 @@ mod tests {
             model_id,
             vec![
                 turn("", vec![("read_notebook", json!({"path": "a.ipynb"})), ("pdf_read", json!({"file": "mixed.pdf", "pages": [1, 2, 3]}))]),
-                turn("", vec![("ocr_pdf", json!({"path": "mixed.pdf", "pages": "8"}))]),
+                turn("", vec![("pdf_mathpix", json!({"file": "mixed.pdf", "pages": [8]}))]),
                 turn("", vec![("pdf_find", json!({"file": "mixed.pdf", "query": "morning tide", "ocr": false}))]),
                 turn("读完了。", vec![]),
             ],
@@ -4950,7 +5040,7 @@ mod tests {
         let (outcome, events) = drive(&PeckBackend::new(model, cfg, vec![]), task(&p, PermissionLevel::Plan, "读一下"), |_| None).await;
         assert_eq!(outcome.reason, TurnEndReason::Done, "{:?}", types(&events));
         let reqs = requests.lock().unwrap();
-        assert!(reqs[0].tools.iter().any(|t| t.name == "ocr_pdf"), "模拟模式给 ocr_pdf");
+        assert!(reqs[0].tools.iter().any(|t| t.name == "pdf_mathpix") && reqs[0].tools.iter().any(|t| t.name == "pdf_mathpix_quote"), "模拟模式给 Mathpix");
         let read = reqs[0].tools.iter().find(|t| t.name == "pdf_read").unwrap();
         assert_eq!(read.input_schema["properties"]["max_images"]["default"], 20, "100 万的窗口一次 20 张");
         assert!(reqs[0].tools.iter().any(|t| t.name == "pdf_render"), "能看图的给 pdf_render");
@@ -4964,10 +5054,70 @@ mod tests {
         assert!(matches!(&last.parts[4], Part::Image { media_type, .. } if media_type == "image/jpeg"));
         assert!(events.iter().any(|e| matches!(&e.body, EventBody::ToolCallOutputDelta { text, .. } if text.contains("已读取第"))), "进度推成输出");
         let ocr = serde_json::to_string(&reqs[2].messages.last().unwrap()).unwrap();
-        assert!(ocr.contains("Mathpix 识别了第 8 页") && ocr.contains("共 10 页") && ocr.contains("模拟模式"), "{ocr}");
+        assert!(ocr.contains("第 8 页") && ocr.contains("模拟识别"), "{ocr}");
+        assert!(!events.iter().any(|e| matches!(&e.body, EventBody::ApprovalRequested { .. })), "一页 $0.005 不到门槛，不问");
         assert!(!events.iter().any(|e| matches!(&e.body, EventBody::UsageUpdated { model: Some(m), .. } if m == "mathpix")), "模拟的不记费用");
         let found = serde_json::to_string(&reqs[3].messages.last().unwrap()).unwrap();
         assert!(found.contains("morning tide") && found.contains("第 1 页"), "{found}");
+    }
+
+    /// Mathpix 照引擎的花钱规矩（v1.4.0）：101 页一次超过 $0.5，先报价说要问；`pdf_mathpix` 弹卡片（只有 ALLOW、DENY），
+    /// DENY 什么都不上传，ALLOW 才跑；ONE SHOT 问不了，直接拒、不弹卡片。
+    #[cfg(target_os = "macos")]
+    #[tokio::test]
+    async fn mathpix_asks_above_the_spend_rule_and_deny_uploads_nothing() {
+        let p = TempProject::new();
+        let mixed = engine_pdf::Document::from_bytes(&engine_pdf::samples::Sample::Mixed.generate().unwrap()).unwrap();
+        let pages: Vec<u32> = (0..11).flat_map(|_| 1..=10).collect();
+        std::fs::write(p.dir.join("big.pdf"), mixed.split(&pages, &engine_pdf::Cancel::new()).unwrap()).unwrap();
+        let all: Vec<u32> = (1..=101).collect();
+        let model_id = "deepseek/deepseek-flash";
+        let model = Arc::new(ScriptedModel::new(
+            model_id,
+            vec![
+                turn("", vec![("pdf_mathpix_quote", json!({"file": "big.pdf", "pages": all}))]),
+                turn("", vec![("pdf_mathpix", json!({"file": "big.pdf", "pages": all}))]),
+                turn("", vec![("pdf_mathpix", json!({"file": "big.pdf", "pages": all}))]),
+                turn("好。", vec![]),
+            ],
+            Duration::ZERO,
+        ));
+        let requests = model.requests.clone();
+        let mut cfg = config(&p, model_id);
+        cfg.search = search::Keys { mock: true, ..Default::default() };
+        let mut asked = 0;
+        let (outcome, events) = drive(&PeckBackend::new(model, cfg.clone(), vec![]), task(&p, PermissionLevel::Edit, "识别"), |e| match e {
+            EventBody::ApprovalRequested { request_id, title, reason, options, high_risk, detail, .. } => {
+                asked += 1;
+                assert!(title.ends_with("big.pdf 第 1–101 页 · $0.505") && !high_risk && detail.is_none(), "{title}");
+                assert_eq!(reason.as_deref(), Some("一次超过 $0.5"));
+                assert_eq!(options, &vec![ApprovalDecision::AllowOnce, ApprovalDecision::DenyOnce], "没有「总是」");
+                let decision = if asked == 1 { ApprovalDecision::DenyOnce } else { ApprovalDecision::AllowOnce };
+                Some(Control::Approve { request_id: request_id.clone(), decision })
+            }
+            _ => None,
+        })
+        .await;
+        assert_eq!(outcome.reason, TurnEndReason::Done, "{:?}", types(&events));
+        let done: Vec<(ToolStatus, String)> = events
+            .iter()
+            .filter_map(|e| match &e.body {
+                EventBody::ToolCallCompleted { status, output, .. } => Some((*status, output.clone().unwrap_or_default())),
+                _ => None,
+            })
+            .collect();
+        assert!(done[0].0 == ToolStatus::Ok && done[0].1.contains("会先问用户"), "{:?}", done[0]);
+        assert!(done[1].0 == ToolStatus::Denied && done[1].1.contains("什么都没上传"), "{:?}", done[1]);
+        assert!(done[2].0 == ToolStatus::Ok && done[2].1.contains("第 8 页"), "{:?}", done[2]);
+        assert!(!events.iter().any(|e| matches!(&e.body, EventBody::UsageUpdated { model: Some(m), .. } if m == "mathpix")), "模拟的不记费用");
+        drop(requests);
+
+        // ONE SHOT：问不了，直接拒、不弹卡片。
+        let model = Arc::new(ScriptedModel::new(model_id, vec![turn("", vec![("pdf_mathpix", json!({"file": "big.pdf", "pages": all}))]), turn("好。", vec![])], Duration::ZERO));
+        cfg.oneshot = true;
+        let (_, events) = drive(&PeckBackend::new(model, cfg, vec![]), task(&p, PermissionLevel::Plan, "识别"), |_| None).await;
+        assert!(!events.iter().any(|e| matches!(&e.body, EventBody::ApprovalRequested { .. })));
+        assert!(events.iter().any(|e| matches!(&e.body, EventBody::ToolCallCompleted { status: ToolStatus::Denied, output: Some(o), .. } if o.contains("问不了"))));
     }
 
     /// v1.1.11：一次问几个问题（各自的答案逐条送回）、read_file 读图把图附上、每轮发一条 round.started。

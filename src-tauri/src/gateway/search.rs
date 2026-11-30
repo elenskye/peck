@@ -112,7 +112,7 @@ impl Backend {
 pub struct Keys {
     pub deepseek: Option<Zeroizing<String>>,
     pub tavily: Option<Zeroizing<String>>,
-    /// Mathpix 的 app_id、app_key（v1.1.4，`ocr_pdf` 用；不是搜索，但一样是 Peck Loop 手上的外部服务）。
+    /// Mathpix 的 app_id、app_key（v1.1.4；v1.4.0 起给 engine-pdf 的 `pdf_mathpix`，见 `harness/tools/pdf.rs`）。
     pub mathpix: Option<(Zeroizing<String>, Zeroizing<String>)>,
     pub mock: bool,
 }
@@ -138,14 +138,6 @@ impl Keys {
         };
         let mathpix = keys.get("mathpix_id").ok().zip(keys.get("mathpix_key").ok());
         Self { deepseek: keys.get("deepseek").ok(), tavily: keys.get("tavily").ok(), mathpix, mock: false }
-    }
-
-    /// `ocr_pdf` 找谁：模拟模式用假的；两样 Key 都填了才有。
-    pub fn mathpix(&self) -> Option<super::mathpix::Mathpix> {
-        if self.mock {
-            return Some(super::mathpix::Mathpix::Mock);
-        }
-        self.mathpix.as_ref().map(|(id, key)| super::mathpix::Mathpix::Real { app_id: id.clone(), app_key: key.clone() })
     }
 
     pub fn route(&self, model: Option<&ModelSpec>) -> Route {

@@ -139,7 +139,7 @@ Key 从钥匙串取。Gateway 自己不重发，只在错误上标能不能重�
 - **上限**：设置 → GENERAL 能调，5–1000 轮（子代理一样），任务的能关掉不限（`roundsUnlimited`，`round.started` 的上限写 0；靠花费上限和原地打转收尾）：每个任务默认 40（主角色、定时任务都按它）、ONE SHOT 默认 12；子代理每类各自的（设置 → AGENTS，默认 24）。存在 `app_settings` 的 `ui` 那一行（`maxRounds`、`oneshotRounds`、`subagents`），`harness/run.rs` 发任务时读；任务的上限每轮开头再读一次（`rounds_probe`），设置里改了跑着的下一轮就跟着变，子代理、ONE SHOT 按开始时的。
 - **重发**：问模型出了能重发的错（见「API 七家」），等 2、5、15、30、60 秒原样再发，最多 5 次；不算轮数，过程里一行「X 秒后重发（n/5）」，断在半句的那一段收好尾、重发的另起一段；等的时候按停马上停。子代理一样。
 - **第几轮**：每问一次模型前发一条 `round.started`（`round`、`max`；子代理的带 `subagentId`），任务头上「第 N/上限 轮」、子代理那一步右边「N/上限 轮」照它画。
-- **一批工具**：一次回答里要的全是只读的（`list_directory`、`read_file`、`search_text`、`find_files`、`load_skill`、`search_tasks`、`web_search`、`web_fetch`、8 个 `pdf_*`、`ocr_pdf`、`read_notebook`；`spawn_agent` 也算，它马上回）就同时跑（`tools::PARALLEL_SAFE`），谁先完先报，结果按调用的顺序放回对话；混进改文件、跑命令、MCP 的就按顺序一个一个来。
+- **一批工具**：一次回答里要的全是只读的（`list_directory`、`read_file`、`search_text`、`find_files`、`load_skill`、`search_tasks`、`web_search`、`web_fetch`、8 个读 PDF 的 `pdf_*`、`pdf_mathpix_quote`、`read_notebook`；`spawn_agent` 也算，它马上回）就同时跑（`tools::PARALLEL_SAFE`），谁先完先报，结果按调用的顺序放回对话；混进改文件、跑命令、MCP 的就按顺序一个一个来。
 - **原地打转**：同一个工具、同样的参数、同样的结果（`ask_user`、`spawn_agent`、`update_plan` 不算），第 3 次在结果后面提醒它换办法（界面一行琥珀提示），第 5 次要它收尾、别再调工具；下一次回答还要工具就不跑，停下写明原因（`limit`）。
 - **动手和收尾的提醒**（`Run::nudge`）：能改文件的一回合（不是 PLAN、ONE SHOT、只读的子代理），轮数过半（不限轮数时第 20 轮）还一处没改，提醒一次「查够了就动手，卡住就说卡在哪」——改过没有看文件工具改的、任务板上派出去的 worker 和 member、和任务开头的快照比（命令改的也算）；主角色离上限还剩 2 轮，提醒一次收尾：不开新改动，留下能编译、原来的测试能过的状态，说清做到哪（站主中途调高上限，到新上限前再提醒）。上限小于 10 的、已经要它收尾的（原地打转、子代理到上限）不提醒，两样赶在同一轮只提醒收尾。提醒在压缩之后才放进对话，界面写一行暗字。系统提示里「知道改哪就动手」「收尾前跑原来的测试、不为了过去删改原来的测试」也只给能改文件的。
 - **花费上限**：这个月（UTC）事件日志里 Peck Loop 和 ONE SHOT 的 `usage.updated` 合计（联网搜索按次、Mathpix 按页的费用也在里面），每次请求前现算；设了上限时没价格的模型不发，供应商没报用量也停；CLI 估的不算。停下是 `turn.completed` 的 `limit` + 原因。
@@ -161,7 +161,7 @@ Key 从钥匙串取。Gateway 自己不重发，只在错误上标能不能重�
 | `web_search` | 没有原生搜索的模型才有，PLAN、ONE SHOT 也有（见「联网」） |
 | `web_fetch`（`tools/web.rs`） | 读网页：所有模型、哪一档、ONE SHOT 都有，不弹卡片、不花钱（见「联网」） |
 | `pdf_info`、`pdf_read`、`pdf_render`、`pdf_ocr`、`pdf_find`、`pdf_outline`、`pdf_annotations`、`pdf_fields`（`pdf.rs`） | engine-pdf 的只读工具（v1.4.0）：名字、说明、参数、结果都用引擎原文（见引擎的 `docs/toolkit.md`），Peck 只接线。哪一档、ONE SHOT、各类子代理都有，一批同时跑。读哪些文件照 `read_file`（项目里、其他文件夹、本任务落盘和附的）；页码是原文件的物理页。页图只给能看图的模型（看不了图的没有 `pdf_render`、`pdf_read` 不画图），一次几张按窗口（`pdf::image_budget`：每 5 万 token 一张、2–20 张，不知道窗口的 6 张），填成 `pdf_read` 的 `max_images` 的默认值和上限；图附在这一轮工具结果后面。长页的全文、表格这类附件落进本任务的输出目录，结果里换成路径；进度推成这一步的输出；按停在下一页停。不开 PDFium；加密的读不了（Peck 不收 PDF 密码） |
-| `ocr_pdf` | Mathpix（`gateway/mathpix.rs`）：先用引擎把要的几页拆成一份小 PDF，只送这几页（`POST /v3/pdf`，轮询到 `completed` 取 `.mmd`：公式 LaTeX、表格 tabular），读完 `DELETE` 掉它那边的（删不掉的结果里写一句）；每页 $0.005 按送去的页数记在 `mathpix` 名下。两样 Key 都填了才给（模拟模式也给、不联网、不记费用）。v1.4.0 Phase 3 换成引擎的 `pdf_mathpix_quote`、`pdf_mathpix` |
+| `pdf_mathpix_quote`、`pdf_mathpix`（`pdf.rs`） | engine-pdf 的 Mathpix（v1.4.0）：TOOL KEYS 两样都填了才给（模拟模式也给，用引擎的假 Mathpix，不联网、不记钱）。报价免费、本机，能和别的只读工具同时跑。识别照引擎的花钱规矩：先在本机报价、照所有 App 共用的账本（`~/Library/Application Support/engine-pdf/mathpix-ledger.jsonl`；开发版、测试、`PECK_DATA_DIR` 记在 Peck 的数据目录下）定要不要问——一次超过 $0.5、算不出、或 24 小时合计超过 $5 弹卡片（只有 ALLOW、DENY），DENY 一个请求都不发；不用问的直接跑。ONE SHOT、子代理问不了，要问的直接拒。只上传选中的页（一次最多 200 页，每页 $0.005），结果标原页码，全文、行数据落进本任务的输出目录。账本只由引擎记；交回的用量（失败了花了的也算）记在 `mathpix` 名下，算进这个任务和花费上限 |
 | `read_notebook`（`notebook.rs`） | `.ipynb`：每个单元的类型、代码或文字和输出（文字、出错去掉颜色、图给能看图的模型附上）；`cells` 选范围。改 Notebook 照旧 `read_file` 读原文、改文件的工具改 JSON |
 | `spawn_agent`（`agents.rs`） | PLOOP 的主角色派子代理，worker、member 要写 `paths`（见「PLOOP」） |
 | `tool_search` | 有外部 MCP 工具时才有：按需加载（见「外部 MCP 服务器」） |
