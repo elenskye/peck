@@ -2,6 +2,8 @@
 
 ## 现在
 
+**v1.4.2**（2026-12-01）：engine-pdf 改钉 `v1.0.2`：Notion、网页打印成的 PDF 文字层碎成一两个字一行，引擎认得出了。Peck 不开 `pdfium`，这种页 `pdf_read` 交回原样的碎行、提示用 `pdf_ocr`（带 `ocr: true` 就直接识别），`pdf_find` 识别整页再找；Peck 的代码没改。
+
 **v1.4.1**（2026-11-30）：engine-pdf 改钉 `v1.0.1`（1.0 之后的维护版）：读 PDF 遇到扫描页上只盖了几行字、或本机识别不太准的页，工具结果多一句提示，让模型换用 `pdf_ocr` 或 `pdf_mathpix`；Peck 的代码没改。
 
 **v1.4.0**（2026-11-30）：Peck Loop 读 PDF 和 Mathpix 换成共用引擎 engine-pdf `v1.0.0` 的工具包（8 个只读工具 + `pdf_mathpix_quote`、`pdf_mathpix`），Mathpix 照引擎的花钱规矩弹卡片；读 PDF、Mathpix 按停传到引擎；engine-pdf 跟着收成 1.0 完全体，Pith 1.2.1、Pomelo 1.2.1 也改钉了 `v1.0.0`、验收过（Phase 6）。

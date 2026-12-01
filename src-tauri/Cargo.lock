@@ -1105,8 +1105,7 @@ dependencies = [
 
 [[package]]
 name = "engine-pdf"
-version = "1.0.1"
-source = "git+https://github.com/elenskye/engine-pdf?tag=v1.0.1#8ae5b12e663b2dd63f183b69cc8932f05972598a"
+version = "1.0.2"
 dependencies = [
  "engine-core",
  "log",
@@ -3043,7 +3042,7 @@ dependencies = [
 
 [[package]]
 name = "peck"
-version = "1.4.1"
+version = "1.4.2"
 dependencies = [
  "dom_query",
  "dom_smoothie",
@@ -4461,7 +4460,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "32497e9a4c7b38532efcdebeef879707aa9f794296a4f0244f6f69e9bc8574bd"
 dependencies = [
  "fastrand",
- "getrandom 0.3.4",
+ "getrandom 0.4.3",
  "once_cell",
  "rustix",
  "windows-sys 0.61.2",

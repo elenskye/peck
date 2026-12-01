@@ -1,6 +1,6 @@
 [package]
 name = "peck"
-version = "1.4.1"
+version = "1.4.2"
 description = "Peck — 只在自己 Mac 上用的本地 Coding Agent"
 authors = ["Peck Team"]
 edition = "2021"
@@ -47,6 +47,10 @@ objc2-foundation = { version = "^0.3.2", default-features = false, features = ["
 [dev-dependencies]
 # 测试用引擎现做的样本（mixed、中文、双栏、加密、坏文件……）。
 engine-pdf = { git = "https://github.com/elenskye/engine-pdf", tag = "v1.0.1", features = ["samples"] }
+
+# v1.4.2：engine-pdf v1.0.2（碎行的文字层）还没推，先指本机的仓库；推了以后上面两行改钉 v1.0.2、拿掉这里，再更新正式版。
+[patch."https://github.com/elenskye/engine-pdf"]
+engine-pdf = { path = "../../../personal-engine-studio/engine-pdf" }
 
 [profile.dev]
 incremental = true

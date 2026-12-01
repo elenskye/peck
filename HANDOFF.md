@@ -1,6 +1,6 @@
 # 当前交接
 
-更新：2026-11-30。正式版 **v1.4.1**（已装，没推）：engine-pdf 改钉 `v1.0.1`（工具结果会提示换用 `pdf_ocr` / `pdf_mathpix`，判断见引擎 design §2.4），Peck 的代码没改；全量测试 391 个过、`pnpm check`、`pnpm build` 过。同一轮在这个会话里还发了引擎 `v1.0.1`、改钉了 Pomelo 1.2.2（站主让这边直接改）。下面「这一版」说的是 1.4.0。
+更新：2026-12-01。**v1.4.2 做完，正式版还是 v1.4.1**：engine-pdf 改钉 `v1.0.2`（碎成一两个字一行的文字层，见 `docs/roadmap.md`「现在」），Peck 的代码没改；在 engine-pdf 的会话里做（站主 12-01 让引擎修好后直接改钉三家）。引擎的 `v1.0.2` 还没推：`src-tauri/Cargo.toml` 的两行还写 `v1.0.1`，下面加了 `[patch]` 指本机的 engine-pdf，`Cargo.lock` 跟着换。**等推**：站主推了 engine-pdf 的 tag 以后，两行改钉 `v1.0.2`、拿掉 `[patch]`，再照 `docs/testing.md`「更新正式版」装 1.4.2（说一声，Claude 来做）。后端全量 391 个过（16 个要真跑的照例跳过），`pnpm check`、`pnpm build` 过；碎行的判断和工具结果由引擎的测试管（Peck 这边不开 `pdfium`，走「当扫描页」那条）。下面「这一版」说的是 1.4.0。
 
 > 规则更新（2026-12-01，在总仓库的会话里改的）：`CLAUDE.md`「开工前」「边界」加了「引擎的会话来改 Peck」和「统一钉最新版本」（总仓库 `docs/decisions/0017`）。代码没动，正式版仍是 v1.4.1；现在钉的 engine-pdf v1.0.1 是最新。
 
@@ -26,7 +26,7 @@
 ## 留给站主的
 
 - **钥匙串**：1.4.1 是新装的包，第一次打开 Peck 可能连着弹几个钥匙串框（每个 Key 一个），要你输密码。
-- **push** 你做：Peck 这边 v1.4.0 收尾的两笔和 v1.4.1 一笔；总仓库两笔；Pomelo 1.2.1、1.2.2 的提交；Pith 那边的（见它的 HANDOFF）。engine-pdf 已推到 `v1.0.1`，剩下的先推哪个都行。
+- **push** 你做：先推 engine-pdf `main` 和 tag `v1.0.2`，再推 Peck、Pith、Pomelo（各自没推的提交见它们的 HANDOFF）。
 - `projects/tester/pdf/` 是这次验收用的五份 PDF（含一篇知网论文的副本），你想在正式版里自己过一眼可以用；不要了直接删。
 - engine-web 的 `HANDOFF.md`「真跑」那段写着 Key 文件夹的路径（Peck 没用到 engine-web，这边只读）：要不要拿掉你定。
 - **Git Plan UPDATE**：装着 1.1.0 的项目在项目设置 → PLUGINS 点 UPDATE 才换成新的 Skill 和问法；不点也能用。
@@ -92,4 +92,4 @@
 
 ## 下一步
 
-v1.4.1 做完。engine-pdf `v1.0.1`：Peck、Pomelo 钉了，Pith 还钉 `v1.0.0`（升的时候只改 tag，不用改代码），之后在使用中维护。下一个版本没定，候选见 roadmap「之后要做的」。
+v1.4.2 做完，等站主推 engine-pdf 的 `v1.0.2` 再换回钉 tag、更新正式版（见开头）。Peck、Pith、Pomelo 都钉 engine-pdf `v1.0.2`（本机 `[patch]`）。下一个版本没定，候选见 roadmap「之后要做的」。
