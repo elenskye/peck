@@ -29,7 +29,7 @@
 | Vertex 上的 Gemini 4 Carbon | 65,536 | docs.cloud.google.com/gemini-enterprise-agent-platform/models/guides/gemini-4-carbon |
 | Vertex 上的 Gemini 3.8 Flash | 65,536 | docs.cloud.google.com/gemini-enterprise-agent-platform/models/gemini/3-8-flash |
 
-- Gemini 4 的 65,536 是一次流式请求的上限；官方的 long decode（带 `continuationToken` 续写到约 100 万、每段重算输入，Vertex 只有 v1beta1）你定了这一版不做，记在 roadmap 候选。
+- Gemini 4 的 65,536 是一次流式请求的上限；long decode 你定了这一版不做，见 roadmap「之后要做的」。
 - 思考：Anthropic、OpenAI、DeepSeek、Gemini、Qwen4 Max、Qwen3.8 的上限都含思考；Qwen3.7 Plus 的 `max_output_tokens` 只管回复。
 
 ## 没验的
@@ -37,7 +37,8 @@
 - 新的输出上限没真跑：只有假模型的测试看请求里带的数（Opus 128,000、DeepSeek 393,216、Qwen4 Max 开 / 不开思考 262,144 / 131,072）。
 - 正式版窗口里没点：Git Plan 多仓库的两行 recap、AUTO 下提交不弹卡片、WebKit 渲染；真中文输入法下的 `/` 弹层和占位、从访达拖图、`+` 的系统选窗。
 - 真模型：PLOOP 在 AUTO 下自己 `git commit`、Git Plan 多仓库的问法、CLI 的多仓库提交；照不照五栏写交接摘要；动手和收尾的提醒只有假模型的测试。
-- 进程清理只在 Claude Code 上真跑过，Codex、Muse、Grok 没有。
+- 进程清理只在 Claude Code 上真跑过，Codex、Muse、Grok 没有；收尾提交只在 Codex 上真跑过。
+- 快照回退、定时任务在真 CLI 上没走过（只有假模型和假 MCP 客户端的测试）。
 - Gemini 原生搜索、Vertex、百炼新加坡、通知横幅。
 - 读 PDF：只用 DeepSeek V4.1 Flash 真跑过；子代理碰到要问的 Mathpix、定时任务碰到 Mathpix 卡片、按停在真窗口里，都只有测试。
 

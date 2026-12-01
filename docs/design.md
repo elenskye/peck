@@ -92,10 +92,10 @@
 
 各组：
 
-- **GENERAL**：API 请求发到哪（MOCK / REAL）、发通知、每月上限（框里写 USD）、这个月花了（名字下面写「花了 / 上限」，右边一格和输入框一样大的 20 格进度；到 80% 琥珀、到上限红）、每个任务最多几轮（默认 40；开关在数字框左边，关了就不限）、ONE SHOT 最多几轮（12）、额度提醒（开关在数字框左边，关了框变灰）。
-- **PROVIDERS**：两组。API KEYS（组头 READ KEYS）每家一块：头一行名字和状态（SAVED / NO KEY / NOT READ），下面一行 Key 框 + SAVE + REMOVE；Aliyun 头一行多一个地域（BEIJING / SINGAPORE，点了就存）；最后一块是 Vertex AI：头一行 Location 框和状态（先说缺的：NO GCLOUD、NO PROJECT ID，都有是 SAVED），下面一行 Project ID + SAVE（和 Location 一起存）+ REMOVE（清掉 Project ID）。TOOL KEYS：Tavily（联网搜索的备用）、Mathpix App ID、App Key（两样都填了 Peck Loop 才有 `ocr_pdf`），一样的块。
+- **GENERAL**：API 请求发到哪（MOCK / REAL）、发通知、每月上限（框里写 USD）、这个月花了（名字下面写「花了 / 上限」，右边一格和输入框一样大的 20 格进度；到 80% 琥珀、到上限红）、每个任务最多几轮（开关在数字框左边，关了就不限）、ONE SHOT 最多几轮、额度提醒（开关在数字框左边，关了框变灰）。
+- **PROVIDERS**：两组。API KEYS（组头 READ KEYS）每家一块：头一行名字和状态（SAVED / NO KEY / NOT READ），下面一行 Key 框 + SAVE + REMOVE；Aliyun 头一行多一个地域（BEIJING / SINGAPORE，点了就存）；最后一块是 Vertex AI：头一行 Location 框和状态（先说缺的：NO GCLOUD、NO PROJECT ID，都有是 SAVED），下面一行 Project ID + SAVE（和 Location 一起存）+ REMOVE（清掉 Project ID）。TOOL KEYS：Tavily（联网搜索的备用）、Mathpix App ID、App Key（两样都填了 Peck Loop 才能用 Mathpix），一样的块。
 - **MEMORY**：一个项目一行：名字，下面「几条 · 路径」（移出列表的项目有记忆才列，排在最后、写「不在列表里」），右边 EDIT 开这个项目的记忆小窗。小窗：头上项目名和路径；一条一块，字照原样换行，下面谁提的和时间、DELETE（点两下）、EDIT（就地变多行的框，⌘↵ 存、Esc 取消）；最下面一个多行的框 + ADD 自己记一条。项目设置里的 MEMORY 是一行「这个项目的记忆」+ EDIT，开同一个小窗。
-- **AGENTS**：MAIN 一块（主角色：下拉只列 API 模型 + 思考强度）；SUBAGENTS 五块，头一行名字、一句做什么、开关，下面一行四格：模型（空着写「跟主角色」）、思考强度、最多几轮（24，member 40）、同时几个（3，member 2；auditor 没有，那格空着）。思考强度按模型记，这里调的和 AGENTS 面板里的是同一档；关了的整块变暗。
+- **AGENTS**：MAIN 一块（主角色：下拉只列 API 模型 + 思考强度）；SUBAGENTS 五块，头一行名字、一句做什么、开关，下面一行四格：模型（空着写「跟主角色」）、思考强度、最多几轮、同时几个（auditor 没有，那格空着；默认值见 architecture「PLOOP」）。思考强度按模型记，这里调的和 AGENTS 面板里的是同一档；关了的整块变暗。
 - **QUOTA**：汇率（框里写 CNY / USD）；价格表（组头那一行 ADD MODEL、REFRESH）；按家分组，一行一个模型（进、出、缓存命中、缓存写入、分档、高峰倍数，太长省略、悬停看全），EDIT 在最右、就地改，改过的标 EDITED、左边多一个 RESET，自己加的能 DELETE。
 - **ACCESS**：默认档、五类高危、「总是允许」能撤。**CLI**：ENGINES（组头 RECHECK）：CLI 目录一块，四家的色点 / 版本 / 位置（FOUND / NOT FOUND）；LOGIN（组头 CHECK ALL）：Claude Code、Codex 的 LOGIN / RELOGIN、CHECK。**LOOK**：明暗、编辑器（能打字的下拉）、App 图标 J2 / A3。
 - **PLUGINS**：BUILT-IN、LIBRARY 两组卡片，两栏（窗口窄时一栏）；每张只有图标、名字、两行简介。图标按名字算出来的 5×5 像素（左右对称），插件青色、单独的 Skill 淡紫。点开小窗：图标、名字、版本、BUILT-IN / LIBRARY / SKILL、全部说明；库里的多一行「每个项目都装」；PROJECTS 列左栏的全部项目，自带的每个项目一个开关，库里的写装着哪一版，INSTALL / UPDATE / REMOVE（点两下）；CONTENTS 是它带的 SKILL、COMMAND（怎么打、参数、做什么）、TOOL、HOOK（什么时候、问哪一句、Peck 跑什么）、MCP。MCP SERVERS（组头 ADD SERVER）一行一台，TEST 列出工具（只读的带锁、会删改的写出来）；编辑时有「钥匙串」一块存要保密的变量。
@@ -135,8 +135,8 @@ NEW TASK 只有大标题「X 要做什么？」，不写谁来干（看输入框
 - **插提示词**：只把「/查询词」换成正文，前后的字不动；插的是普通文字，哪家引擎都一样。
   - **占位**是 `{` `}` 夹着的一段：在一行里、不带花括号、两头不是空格（`{文件名}` 算，`{ a: 1 }`、`{}` 不算）；代码里（行内代码、``` 代码块）的不算。插进来选中第一个，直接打字就替换；Tab 选中下一个；最后一个里 Tab 退出占位、光标放到它后面（不缩进这一项，不绕回；⇧Tab 还是退缩进）。没动过的占位琥珀字加点线。光标走出所有占位（点别处、方向键）、按 Esc、撤销这次插入就退出：剩下的当普通字，Tab 回到列表缩进那套；撤销、重做不会把占位找回来。
   - 正文里要字面的 `{` 写 `\{`（代码里的照原样）：插进来、复制、箭头放进输入框时都换成 `{`，不算占位；PROMPT 里照原样显示 `\{`。只有 `/` 插的选占位，PROMPT 的箭头放进来的不选。
-- **输入框上方的条**：额度提醒（琥珀：「Claude Code 每周已用 90%，换成 Codex？」、「这次换」「以后都换」、×）；命令结果（灰边）。`/undo` 是发一句话给模型，它用任务快照放回去，动之前弹高危卡片。
-- **`/compact [重点]`**：压这个任务的对话，落成一次新记录。PLOOP：落盘、清旧输出、叫一次模型写交接摘要（三步都做，重点写进摘要的要求）；CLI：转给它自己压（Codex、Muse、Grok 不收重点，写一行说明）。任务在跑时提示「跑完再压」。
+- **输入框上方的条**：额度提醒（琥珀：「Claude Code 每周已用 90%，换成 Codex？」、「这次换」「以后都换」、×）；命令结果（灰边）。
+- **`/compact [重点]`**：落成一次新记录（怎么压见 architecture「上下文」「CLI 四家」）；Codex、Muse、Grok 不收重点，写一行说明；任务在跑时提示「跑完再压」。
 
 ## 权限
 
@@ -151,7 +151,7 @@ NEW TASK 只有大标题「X 要做什么？」，不写谁来干（看输入框
 高危卡片只有 ALLOW、DENY；不是高危的多一个 ALWAYS，点过的在设置 → ACCESS 里能撤（花钱的卡片除外，见下）。CLI 引擎弹同一套卡片。哪些问、哪些不问见 architecture「权限和高危」。
 
 - **审批卡片**：标题是模型给这条命令写的一句人话（「把这次的改动推到 GitHub」）；下面一个小标签写为什么要批（高危红、别的琥珀：「推送或改 Git 历史」「装依赖」「要写到项目外，出沙箱再跑」）；命令收着，点「看命令」才露出来。不是命令的（改文件、MCP 的参数）照旧直接列。
-- **花钱的卡片**（v1.4.0 Mathpix）：标题「用 Mathpix 识别 a.pdf 第 1–120 页 · $0.600」（页码不连着时补几页），小标签写为什么问（「一次超过 $0.5」「24 小时合计超过 $5」「算不出花多少」），没有详情；只有 ALLOW、DENY（花钱的规矩只能更严，没有 ALWAYS）。
+- **花钱的卡片**（Mathpix）：标题「用 Mathpix 识别 a.pdf 第 1–120 页 · $0.600」（页码不连着时补几页），小标签写为什么问（「一次超过 $0.5」「24 小时合计超过 $5」「算不出花多少」），没有详情；只有 ALLOW、DENY（花钱的规矩只能更严，没有 ALWAYS）。
 - **信任文件夹**：CLI 没信任项目文件夹、站主也没在 Peck 里批过时，任务开头一张 `[ TRUST ]` 卡片「让 X 信任这个项目文件夹？」，NOT NOW / TRUST，点了才起 CLI。TRUST 记在这个项目上（项目设置里一个开关能关），留一行「信任了这个文件夹 · X」；NOT NOW 这次打开 Peck 期间不再问。
 
 ## 过程
