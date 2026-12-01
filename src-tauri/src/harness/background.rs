@@ -56,26 +56,7 @@ pub struct BgInfo {
 
 /// 输出里头一个本机地址（localhost、127.0.0.1、0.0.0.0、[::1]、[::]，带端口）。去掉颜色码。
 pub fn local_url(text: &str) -> Option<String> {
-    let plain: String = {
-        let mut out = String::with_capacity(text.len());
-        let mut chars = text.chars().peekable();
-        while let Some(c) = chars.next() {
-            if c == '\u{1b}' {
-                // ESC [ … 字母
-                if chars.peek() == Some(&'[') {
-                    chars.next();
-                    for d in chars.by_ref() {
-                        if d.is_ascii_alphabetic() {
-                            break;
-                        }
-                    }
-                }
-                continue;
-            }
-            out.push(c);
-        }
-        out
-    };
+    let plain = super::tools::strip_ansi(text);
     for host in ["http://localhost:", "http://127.0.0.1:", "http://0.0.0.0:", "http://[::1]:", "http://[::]:"] {
         if let Some(i) = plain.find(host) {
             let rest = &plain[i..];

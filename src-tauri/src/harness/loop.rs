@@ -794,10 +794,7 @@ impl Run {
                     detail.push_str("\n\n这是项目 .mcp.json 里写的程序：在 Peck 的沙箱外跑，能读写你能读写的东西。.mcp.json 改了会再问。");
                     let d = self.approve_as(ToolKind::Mcp, &format!("mcp-start-{}", c.name), format!("起项目里的 MCP 服务器 {}？", c.name), detail, false, None).await;
                     if d == ApprovalDecision::AllowAlways {
-                        self.allowed.insert(rule.clone());
-                        if let Some(hook) = &self.hook {
-                            hook(&rule);
-                        }
+                        self.remember(&rule);
                     }
                     if !d.allows() {
                         self.emit(EventBody::Notice { level: NoticeLevel::Info, text: format!("没起项目里的 MCP 服务器 {}（没批）。", c.name) });
@@ -987,6 +984,14 @@ impl Run {
         compact::Restore { env, loaded, files }
     }
 
+    /// 「这个项目总是允许」：这个任务里记下，再交给 App 存起来。
+    fn remember(&mut self, rule: &str) {
+        self.allowed.insert(rule.to_string());
+        if let Some(hook) = &self.hook {
+            hook(rule);
+        }
+    }
+
     /// 一次请求的底子（系统提示、工具、思考、输出上限），对话另放。输出上限是模型的最大输出，每轮发之前再按窗口压（`output_cap`）。
     fn request_base(&self, names: &[&'static str]) -> ModelRequest {
         let spec = self.model_spec();
@@ -1049,40 +1054,39 @@ impl Run {
         // 思考也算在输出里：给够，免得摘要还没写就用完。
         let model_max = self.model_spec().and_then(|m| m.max_output).unwrap_or(FALLBACK_OUTPUT);
         let request = ModelRequest { messages, max_output_tokens: compact::summary_max_output(window, model_max), ..base.clone() };
+        let (text, stop) = match self.ask_quietly(request).await {
+            Ok(r) => r,
+            Err(e) if e.kind == ErrorKind::Cancelled || self.ctl.interrupted => return Err(End::interrupted()),
+            Err(e) => return Err(End::limit(format!("压缩时写交接摘要失败：{}。换一个新任务接着做。", e.message))),
+        };
+        if text.is_empty() || stop == StopReason::MaxTokens {
+            return Ok(None);
+        }
+        Ok(Some(text))
+    }
+
+    /// 不显示成回答的一次请求（写交接摘要、收尾 Hook 那一问）：能按停打断，用量照记；给回拼好的文字（去掉首尾空白）和停下的原因。
+    async fn ask_quietly(&mut self, request: ModelRequest) -> Result<(String, StopReason), GatewayError> {
         let (tx, _rx) = mpsc::unbounded_channel::<ModelEvent>();
         let mut fut = self.provider.complete(request, tx, self.cancel_rx.clone());
-        let result = loop {
+        let response = loop {
             tokio::select! {
                 biased;
-                r = &mut fut => break r,
+                r = &mut fut => break r?,
                 _ = self.ctl.until_interrupt(), if !self.ctl.interrupted => {
                     let _ = self.cancel_tx.send(true);
                 }
             }
         };
-        let response = match result {
-            Ok(r) => r,
-            Err(e) if e.kind == ErrorKind::Cancelled || self.ctl.interrupted => return Err(End::interrupted()),
-            Err(e) => return Err(End::limit(format!("压缩时写交接摘要失败：{}。换一个新任务接着做。", e.message))),
-        };
         self.emit(EventBody::UsageUpdated { usage: response.usage.clone(), cost: response.cost.clone(), scope: UsageScope::Turn, model: Some(self.config.model_id.clone()) });
         if let Some(usd) = response.cost.usd {
             self.cost_usd += usd;
         }
-        let text: String = response
-            .message
-            .parts
-            .iter()
-            .filter_map(|p| match p {
-                Part::Text { text } => Some(text.as_str()),
-                _ => None,
-            })
-            .collect::<Vec<_>>()
-            .join("\n");
-        if text.trim().is_empty() || response.stop == StopReason::MaxTokens {
-            return Ok(None);
-        }
-        Ok(Some(text.trim().to_string()))
+        let text = response.message.parts.iter().filter_map(|p| match p {
+            Part::Text { text } => Some(text.as_str()),
+            _ => None,
+        }).collect::<Vec<_>>().join("\n");
+        Ok((text.trim().to_string(), response.stop))
     }
 
     /// 插件的收尾 Hook（v1.1.0）：做完了、这一次动过的仓库里有没提交的改动，就照 `summarize` 的办法多问一轮（同样的系统提示、
@@ -1102,27 +1106,8 @@ impl Run {
         let mut messages = self.messages.clone();
         messages.push(Message { role: Role::User, parts: vec![Part::Text { text: super::hooks::question(&super::hooks::ask_for(&hook.ask, &repos)) }] });
         let request = ModelRequest { messages, max_output_tokens: base.max_output_tokens.min(4_000), ..base.clone() };
-        let (tx, _rx) = mpsc::unbounded_channel::<ModelEvent>();
-        let mut fut = self.provider.complete(request, tx, self.cancel_rx.clone());
-        let result = loop {
-            tokio::select! {
-                biased;
-                r = &mut fut => break r,
-                _ = self.ctl.until_interrupt(), if !self.ctl.interrupted => {
-                    let _ = self.cancel_tx.send(true);
-                }
-            }
-        };
-        let Ok(response) = result else { return };
-        self.emit(EventBody::UsageUpdated { usage: response.usage.clone(), cost: response.cost.clone(), scope: UsageScope::Turn, model: Some(self.config.model_id.clone()) });
-        if let Some(usd) = response.cost.usd {
-            self.cost_usd += usd;
-        }
-        let text: String = response.message.parts.iter().filter_map(|p| match p {
-            Part::Text { text } => Some(text.as_str()),
-            _ => None,
-        }).collect::<Vec<_>>().join("\n");
-        let answer = (!text.trim().is_empty()).then(|| super::hooks::Answer { roots: repos.into_iter().map(|r| r.root).collect(), text: text.trim().to_string() });
+        let Ok((text, _)) = self.ask_quietly(request).await else { return };
+        let answer = (!text.is_empty()).then(|| super::hooks::Answer { roots: repos.into_iter().map(|r| r.root).collect(), text });
         if let Ok(mut slot) = hook.answer.lock() {
             *slot = answer;
         };
@@ -1781,10 +1766,7 @@ impl Run {
                 None => {
                     let decision = self.approve_as(ToolKind::Run, call_id, format!("跑项目的 Hook：{}", hook.title()), format!("来自 {}\n{}", hook.source, hook.command), false, None).await;
                     if decision == ApprovalDecision::AllowAlways {
-                        self.allowed.insert(rule.clone());
-                        if let Some(remember) = &self.hook {
-                            remember(&rule);
-                        }
+                        self.remember(&rule);
                     }
                     decision.allows()
                 }
@@ -1944,10 +1926,7 @@ impl Run {
                     let (title, detail) = super::git::card(input);
                     let d = self.approve_as(ToolKind::Other, call_id, title, detail, false, None).await;
                     if d == ApprovalDecision::AllowAlways {
-                        self.allowed.insert(super::git::RULE.to_string());
-                        if let Some(hook) = &self.hook {
-                            hook(super::git::RULE);
-                        }
+                        self.remember(super::git::RULE);
                     }
                     if !d.allows() {
                         return (ToolStatus::Denied, "站主没批这次提交，什么都没提交。".into(), None, vec![]);
@@ -2127,10 +2106,7 @@ impl Run {
                         for kind in kinds {
                             let decision = self.approve_command(call_id, input, format!("{}（后台）", kind.label()), false).await;
                             if decision == ApprovalDecision::AllowAlways {
-                                self.allowed.insert(kind.rule().to_string());
-                                if let Some(hook) = &self.hook {
-                                    hook(kind.rule());
-                                }
+                                self.remember(kind.rule());
                             }
                             if !decision.allows() {
                                 return (ToolStatus::Denied, format!("站主没批（{}）。", kind.label()), None, vec![]);
@@ -2524,10 +2500,7 @@ impl Run {
         } else if self.level == PermissionLevel::Edit && !tool.read_only && !self.allowed.contains(&rule) {
             let d = self.approve_as(ToolKind::Mcp, call_id, format!("用 MCP {} · {}？", tool.server, tool.name), detail, false, None).await;
             if d == ApprovalDecision::AllowAlways {
-                self.allowed.insert(rule.clone());
-                if let Some(hook) = &self.hook {
-                    hook(&rule);
-                }
+                self.remember(&rule);
             }
             if !d.allows() {
                 return (ToolStatus::Denied, "站主没批这个 MCP 工具。".into(), None, vec![]);
@@ -2741,10 +2714,7 @@ impl Run {
             Ask::Confirm(kind) => {
                 let decision = self.approve_command(call_id, input, kind.label().to_string(), false).await;
                 if decision == ApprovalDecision::AllowAlways {
-                    self.allowed.insert(kind.rule().to_string());
-                    if let Some(hook) = &self.hook {
-                        hook(kind.rule());
-                    }
+                    self.remember(kind.rule());
                 }
                 if !decision.allows() {
                     return (ToolStatus::Denied, format!("站主没批（{}）。", kind.label()), None, vec![]);

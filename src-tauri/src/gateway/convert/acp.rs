@@ -8,10 +8,10 @@
 //!   `session/new` 的回应带会话号和模型。转换器按回应的内容认，不用知道请求号。
 //! - Grok 的 `_x.ai/…` 扩展通知不出事件。
 
-use super::{count_lines, relative, short, Emitted, LineConverter};
+use super::{relative, short, Emitted, LineConverter};
 use crate::gateway::caps::AgentCaps;
 use crate::gateway::event::{
-    ApprovalDecision, Cost, CostSource, EventBody, FileChange, FileDiff, PlanStatus, PlanStep,
+    ApprovalDecision, Cost, CostSource, EventBody, FileDiff, PlanStatus, PlanStep,
     TokenUsage, ToolKind, ToolStatus, TurnEndReason, UsageScope,
 };
 use serde_json::{json, Value};
@@ -257,7 +257,7 @@ impl AcpConverter {
             .into_iter()
             .flatten()
             .filter(|c| c["type"] == "diff")
-            .map(|c| file_diff(&self.rel(c["path"].as_str().unwrap_or("")), c["oldText"].as_str(), c["newText"].as_str().unwrap_or("")))
+            .map(|c| crate::harness::tools::file_diff(&self.rel(c["path"].as_str().unwrap_or("")), c["oldText"].as_str(), Some(c["newText"].as_str().unwrap_or(""))))
             .collect();
         // 搜索没搜到（grep 的退出码 1）不算失败（v1.2.0：Grok 确认「没有残留」的搜索以前整组标 FAIL）。
         let search_miss = raw_output["type"] == "GrepSearch" && exit_code == Some(1);
@@ -540,37 +540,6 @@ fn relativize(v: Value, root: Option<&str>) -> Value {
     }
 }
 
-/// ACP 给的是改之前和改之后的全文：去掉相同的开头和结尾，中间的算增删，拼一段简单的 unified diff。
-fn file_diff(path: &str, old: Option<&str>, new: &str) -> FileDiff {
-    let old_lines: Vec<&str> = old.unwrap_or("").lines().collect();
-    let new_lines: Vec<&str> = new.lines().collect();
-    let prefix = old_lines.iter().zip(&new_lines).take_while(|(a, b)| a == b).count();
-    let suffix = old_lines[prefix..]
-        .iter()
-        .rev()
-        .zip(new_lines[prefix..].iter().rev())
-        .take_while(|(a, b)| a == b)
-        .count();
-    let removed = &old_lines[prefix..old_lines.len() - suffix];
-    let added = &new_lines[prefix..new_lines.len() - suffix];
-    let mut patch = format!("--- a/{path}\n+++ b/{path}\n@@ -{},{} +{},{} @@\n", prefix + 1, removed.len(), prefix + 1, added.len());
-    for l in removed {
-        patch.push_str(&format!("-{l}\n"));
-    }
-    for l in added {
-        patch.push_str(&format!("+{l}\n"));
-    }
-    let (additions, deletions) = count_lines(&patch);
-    FileDiff {
-        path: path.into(),
-        change: if old.is_none() { FileChange::Added } else { FileChange::Modified },
-        old_path: None,
-        additions: Some(additions),
-        deletions: Some(deletions),
-        patch: Some(patch),
-    }
-}
-
 impl LineConverter for AcpConverter {
     fn feed(&mut self, raw: &Value) -> Vec<Emitted> {
         self.convert(raw).into_iter().map(Into::into).collect()
@@ -642,11 +611,11 @@ mod tests {
 
     #[test]
     fn diffs_and_options_map_over() {
-        let d = file_diff("a.txt", Some("x\ny\nz\n"), "x\nY\nz\n");
+        let d = crate::harness::tools::file_diff("a.txt", Some("x\ny\nz\n"), Some("x\nY\nz\n"));
         assert_eq!((d.additions, d.deletions), (Some(1), Some(1)));
         assert!(d.patch.unwrap().contains("-y\n+Y\n"));
-        let added = file_diff("b.txt", None, "new\n");
-        assert_eq!((added.change, added.additions), (FileChange::Added, Some(1)));
+        let added = crate::harness::tools::file_diff("b.txt", None, Some("new\n"));
+        assert_eq!((added.change, added.additions), (crate::gateway::event::FileChange::Added, Some(1)));
         let opts = json!([{"optionId": "allow", "kind": "allow_once"}, {"optionId": "deny", "kind": "reject_once"}]);
         assert_eq!(AcpConverter::option_for(ApprovalDecision::AllowAlways, &opts).as_deref(), Some("allow"));
         assert_eq!(AcpConverter::option_for(ApprovalDecision::DenyAlways, &opts).as_deref(), Some("deny"));

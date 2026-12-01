@@ -335,32 +335,9 @@ fn find_url(text: &str) -> Option<String> {
         .map(|w| w.trim_end_matches(['.', ',', ')', '"', '\'']).to_string())
 }
 
+/// 登录命令的输出：去掉控制序列和回车（伪终端里每行都带）。
 fn strip_ansi(text: &str) -> String {
-    let mut out = String::with_capacity(text.len());
-    let mut chars = text.chars().peekable();
-    while let Some(c) = chars.next() {
-        if c == '\u{1b}' {
-            if chars.peek() == Some(&'[') {
-                chars.next();
-                for d in chars.by_ref() {
-                    if d.is_ascii_alphabetic() || d == '~' {
-                        break;
-                    }
-                }
-            } else if chars.peek() == Some(&']') {
-                for d in chars.by_ref() {
-                    if d == '\u{7}' {
-                        break;
-                    }
-                }
-            }
-            continue;
-        }
-        if c != '\r' {
-            out.push(c);
-        }
-    }
-    out
+    crate::harness::tools::strip_ansi(text).replace('\r', "")
 }
 
 // ───────────────────────── IPC ─────────────────────────

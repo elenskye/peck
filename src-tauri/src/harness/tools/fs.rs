@@ -100,7 +100,7 @@ pub fn read_image(ctx: &ToolContext, input: &Value, vision: bool) -> Result<(Str
         let _ = std::fs::create_dir_all(&ctx.spill_dir);
         let n = ctx.spill_count.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1;
         let small = ctx.spill_dir.join(format!("{n}-view.png"));
-        let ok = std::process::Command::new("/usr/bin/sips").args(["-Z", "1568", "-s", "format", "png"]).arg(&file).arg("--out").arg(&small).output().is_ok_and(|o| o.status.success());
+        let ok = std::process::Command::new("/usr/bin/sips").args(["-Z", &super::IMAGE_SIDE.to_string(), "-s", "format", "png"]).arg(&file).arg("--out").arg(&small).output().is_ok_and(|o| o.status.success());
         if let Some(b) = ok.then(|| std::fs::read(&small).ok()).flatten() {
             bytes = b;
             media = "image/png";

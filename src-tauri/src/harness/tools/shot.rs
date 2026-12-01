@@ -81,7 +81,7 @@ fn capture(ctx: &ToolContext, app: &str, title: Option<&str>) -> Result<(String,
     if !shot.status.success() || !path.exists() {
         return Err("截不了图：Peck 可能还没有「屏幕录制」的权限（系统设置 → 隐私与安全性 → 屏幕录制）。".into());
     }
-    let _ = std::process::Command::new("/usr/bin/sips").args(["-Z", "1568"]).arg(&path).output();
+    super::shrink_image(&path);
     let bytes = std::fs::read(&path).map_err(|e| format!("读不了截图：{e}"))?;
     let data = crate::files::base64(&bytes);
     let label = if w.title.is_empty() { w.owner.clone() } else { format!("{} · {}", w.owner, w.title) };

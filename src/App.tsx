@@ -363,6 +363,17 @@ const App: React.FC = () => {
   }, [refreshSchedules, say]);
 
   /** 发任务：没选任务就新开一个（任务名是这句话），选着任务就接着在里面发。发出去了回 true（输入框这才清掉附图）。 */
+  /** 任务发出去以后：登记成在跑、补上早到的事件、重读这个任务的记录、清空输入框。 */
+  const started = useCallback(async (ctx: { projectId: string; taskId: string; prompt: string }, runId: string, early: AgentEvent[]) => {
+    setLive((prev) => ({ ...prev, [runId]: { projectId: ctx.projectId, taskId: ctx.taskId } }));
+    setAgentEvents((prev) => ({ ...prev, [runId]: prev[runId] ?? [] }));
+    for (const event of early) onAgentEvent(ctx, runId, event);
+    const loaded = await ipc.sessionGetRuns(ctx.taskId);
+    setRunsByTask((prev) => ({ ...prev, [ctx.taskId]: loaded }));
+    setDraft("");
+    setShownRunId(null);
+  }, [onAgentEvent]);
+
   const send = useCallback(async (prompt: string, who: string, permission: Permission, effort?: string, model?: string, worktree?: boolean, images?: ImageInput[], uploads?: string[]): Promise<boolean> => {
     if (!project) return false;
     if (project.missing) { say("这个项目的文件夹不在了：先重新找文件夹"); return false; }
@@ -401,18 +412,12 @@ const App: React.FC = () => {
       }
       runId = id;
       if (swap) setSwapOnce(null);
-      setLive((prev) => ({ ...prev, [runId]: { projectId: ctx.projectId, taskId: ctx.taskId } }));
-      setAgentEvents((prev) => ({ ...prev, [runId]: prev[runId] ?? [] }));
-      for (const event of early) onAgentEvent(ctx, runId, event);
-      const loaded = await ipc.sessionGetRuns(target);
-      setRunsByTask((prev) => ({ ...prev, [target!]: loaded }));
-      setDraft("");
-      setShownRunId(null);
+      await started(ctx, runId, early);
       setTaskId(target);
       await refreshProjects();
       return true;
     } catch (e) { say(e); void refreshProjects(); return false; }
-  }, [project, busy, taskId, runs, agentEvents, entries, onAgentEvent, refreshProjects, say]);
+  }, [project, busy, taskId, runs, agentEvents, entries, onAgentEvent, started, refreshProjects, say]);
 
   /** `/compact [重点]`（v1.1.7）：PLOOP 压这个任务的 Peck Loop 对话（三步、叫一次模型）；CLI 续上它在这个任务里的会话、让它自己压。
    *  落成这个任务的一次新记录。 */
@@ -434,18 +439,11 @@ const App: React.FC = () => {
         if (!resume) { say(`这个任务还没有 ${entry?.label ?? who} 的会话，没什么可压的`); return false; }
         id = await ipc.gatewayCompact({ sessionId: taskId, who, focus: focus || undefined, permission, model: cliModelOf(entry, s), effort: sendEffort(entry, s), resume }, onEvent);
       }
-      const runId = id;
-      setLive((prev) => ({ ...prev, [runId]: { projectId: ctx.projectId, taskId: ctx.taskId } }));
-      setAgentEvents((prev) => ({ ...prev, [runId]: prev[runId] ?? [] }));
-      for (const event of early) onAgentEvent(ctx, runId, event);
-      const loaded = await ipc.sessionGetRuns(taskId);
-      setRunsByTask((prev) => ({ ...prev, [taskId]: loaded }));
-      setDraft("");
-      setShownRunId(null);
+      await started(ctx, id, early);
       await refreshProjects();
       return true;
     } catch (e) { say(e); void refreshProjects(); return false; }
-  }, [project, busy, taskId, runs, agentEvents, entries, onAgentEvent, refreshProjects, say]);
+  }, [project, busy, taskId, runs, agentEvents, entries, onAgentEvent, started, refreshProjects, say]);
 
   const control = useCallback(async (runId: string, c: Control) => {
     await ipc.gatewayControl(runId, c);

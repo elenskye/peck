@@ -363,6 +363,45 @@ pub(crate) fn touches_git(path: &Path) -> bool {
     path.components().any(|c| c.as_os_str().to_str().is_some_and(|s| s.eq_ignore_ascii_case(".git")))
 }
 
+/// 给模型的图长边不超过这么多像素（再大、PNG 容易超过模型服务对单张图的上限）。
+pub const IMAGE_SIDE: u64 = 1568;
+
+/// 用 `sips` 把图原地缩到长边 [`IMAGE_SIDE`]；缩不了就照原样。
+pub fn shrink_image(path: &Path) {
+    let _ = std::process::Command::new("/usr/bin/sips").args(["-Z", &IMAGE_SIDE.to_string()]).arg(path).output();
+}
+
+/// 去掉终端的控制序列（颜色 `ESC [ … 字母`、标题和链接 `ESC ] … BEL`、落单的 `ESC`）。
+pub fn strip_ansi(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut chars = text.chars().peekable();
+    while let Some(c) = chars.next() {
+        if c != '\u{1b}' {
+            out.push(c);
+            continue;
+        }
+        match chars.peek() {
+            Some('[') => {
+                chars.next();
+                for d in chars.by_ref() {
+                    if d.is_ascii_alphabetic() || d == '~' {
+                        break;
+                    }
+                }
+            }
+            Some(']') => {
+                for d in chars.by_ref() {
+                    if d == '\u{7}' {
+                        break;
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    out
+}
+
 /// 按字节截断，不切坏多字节字符。
 pub fn clip_bytes(text: &str, limit: usize) -> &str {
     if text.len() <= limit {

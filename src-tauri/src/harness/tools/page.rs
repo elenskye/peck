@@ -46,7 +46,7 @@ pub fn screenshot_page(ctx: &ToolContext, input: &Value) -> Result<(String, Imag
         return Err(format!("截不了 {url}：{e}"));
     }
     // 截出来是 2 倍的（Retina）：缩到长边 1568，和截窗口一样。
-    let _ = std::process::Command::new("/usr/bin/sips").args(["-Z", "1568"]).arg(&path).output();
+    super::shrink_image(&path);
     let bytes = std::fs::read(&path).map_err(|e| format!("读不了截图：{e}"))?;
     let mut text = format!("截了 {}（{width}×{height}{}），图在下面。截图存在 {}。", v.get("url").and_then(Value::as_str).unwrap_or(&url), if look.is_empty() { String::new() } else { format!("，{look}") }, path.display());
     if let Some(r) = v.get("result").and_then(Value::as_str).filter(|r| !r.is_empty()) {

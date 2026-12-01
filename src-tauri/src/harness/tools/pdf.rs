@@ -38,7 +38,7 @@ const TOKENS_PER_IMAGE: u64 = 50_000;
 /// 进度最快多久推一次（文字页一毫秒一页，不必每页一条）。
 const PROGRESS_EVERY: Duration = Duration::from_millis(300);
 /// 页图最长边（照 v1.1.12 起的做法，JPEG）：再大、PNG 容易超过模型服务对单张图的上限。
-const MAX_SIDE: u64 = 1568;
+const MAX_SIDE: u64 = super::IMAGE_SIDE;
 /// 引擎读的文件最大多少（整份读进内存）。
 const MAX_FILE: u64 = 1 << 30;
 /// Mathpix 的全文最多放多少进结果（再多的在落盘的文件里）。

@@ -21,25 +21,6 @@ fn joined(v: &Value) -> String {
     }
 }
 
-/// 去掉终端颜色（出错的 traceback 里全是）。
-fn strip_ansi(text: &str) -> String {
-    let mut out = String::with_capacity(text.len());
-    let mut chars = text.chars().peekable();
-    while let Some(c) = chars.next() {
-        if c == '\u{1b}' && chars.peek() == Some(&'[') {
-            chars.next();
-            for d in chars.by_ref() {
-                if d.is_ascii_alphabetic() {
-                    break;
-                }
-            }
-        } else {
-            out.push(c);
-        }
-    }
-    out
-}
-
 fn clip(text: &str) -> String {
     let t = text.trim_end();
     if t.len() <= OUTPUT_BYTES {
@@ -89,11 +70,11 @@ pub fn render(rel: &str, nb: &Value, cells: Option<&str>, vision: bool) -> Resul
             match out["output_type"].as_str().unwrap_or("") {
                 "stream" => {
                     let name = out["name"].as_str().unwrap_or("stdout");
-                    let text = clip(&strip_ansi(&joined(&out["text"])));
+                    let text = clip(&super::strip_ansi(&joined(&out["text"])));
                     block.push_str(&if name == "stderr" { format!("[stderr]\n{text}\n") } else { format!("{text}\n") });
                 }
                 "error" => {
-                    let trace: Vec<String> = out["traceback"].as_array().into_iter().flatten().filter_map(Value::as_str).map(strip_ansi).collect();
+                    let trace: Vec<String> = out["traceback"].as_array().into_iter().flatten().filter_map(Value::as_str).map(super::strip_ansi).collect();
                     let head = format!("[出错] {}: {}", out["ename"].as_str().unwrap_or("Error"), out["evalue"].as_str().unwrap_or(""));
                     block.push_str(&format!("{}\n", clip(&if trace.is_empty() { head } else { format!("{head}\n{}", trace.join("\n")) })));
                 }
@@ -113,7 +94,7 @@ pub fn render(rel: &str, nb: &Value, cells: Option<&str>, vision: bool) -> Resul
                     }
                     let text = ["text/markdown", "text/plain"].into_iter().find_map(|t| data.get(t).map(joined)).filter(|t| !t.trim().is_empty());
                     if let Some(text) = text {
-                        block.push_str(&format!("{}\n", clip(&strip_ansi(&text))));
+                        block.push_str(&format!("{}\n", clip(&super::strip_ansi(&text))));
                     } else if picture.is_none() && data.get("text/html").is_some() {
                         block.push_str("[HTML 输出，没有纯文字版]\n");
                     }
