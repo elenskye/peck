@@ -2,6 +2,8 @@
 
 更新：2026-11-30。正式版 **v1.4.1**（已装，没推）：engine-pdf 改钉 `v1.0.1`（工具结果会提示换用 `pdf_ocr` / `pdf_mathpix`，判断见引擎 design §2.4），Peck 的代码没改；全量测试 391 个过、`pnpm check`、`pnpm build` 过。同一轮在这个会话里还发了引擎 `v1.0.1`、改钉了 Pomelo 1.2.2（站主让这边直接改）。下面「这一版」说的是 1.4.0。
 
+> 规则更新（2026-12-01，在总仓库的会话里改的）：`CLAUDE.md`「开工前」「边界」加了「引擎的会话来改 Peck」和「统一钉最新版本」（总仓库 `docs/decisions/0017`）。代码没动，正式版仍是 v1.4.1；现在钉的 engine-pdf v1.0.1 是最新。
+
 ## 这一版（1.4.0）
 
 - **读 PDF 换成 engine-pdf**（`harness/tools/pdf.rs` 只接线）：`read_pdf`、`ocr_pdf`、JXA、`gateway/mathpix.rs` 都删了，换成引擎的 8 个只读工具和 `pdf_mathpix_quote`、`pdf_mathpix`，工具名、说明（中文原文）、结果都是引擎的。读文件照 `read_file` 的边界，只读普通文件、不超过 1 GB、开头要有 `%PDF`；页图只给能看图的模型、张数按窗口、固定 JPEG 长边 1568；长页全文、表格这类附件落盘、结果里换成路径；进度推成这一步的输出。钉 engine-pdf `v1.0.0`（开 `fake`；dev 再开 `samples`）。

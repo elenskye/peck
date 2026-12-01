@@ -18,7 +18,7 @@ Peck：只为站主、只在站主这台 Mac 上跑的个人 Harness（Tauri 2 +
 
 1. 读本文件、`docs/roadmap.md`、`HANDOFF.md`；定过的不重复问。
 2. `git status`、`git log --oneline -3`：有不认识的改动不动、不还原，先问。
-3. 用提问功能问站主这次属于哪种程度（见「版本」），答了再动手；站主已经写明版本号就不用再问。
+3. 用提问功能问站主这次属于哪种程度（见「版本」），答了再动手；站主已经写明版本号就不用再问；引擎的会话来改 Peck 时不用问（见「边界」）。
 4. 开发中拿不准的决策点也用提问功能问；问了没人答，按 `docs/` 里写的默认做法做，记进 HANDOFF。
 5. 改完自己验：前端 `pnpm check`，后端跑改到的模块，界面开 `?mock` 看（命令见 `docs/testing.md`「每次改完」）。
 6. 这次要用到 visual-atelier（改视觉、同步方案、用 `dw` 看画布、改 Atelier 本身），开工前先读它的 `CLAUDE.md`（见「边界」）。
@@ -54,6 +54,8 @@ Peck：只为站主、只在站主这台 Mac 上跑的个人 Harness（Tauri 2 +
 
 - 只在 `personal-cli-studio/` 里开发（例外见下面两条）；`~/Documents/GitHub/pomelo` 只读。
 - 例外：Peck 用到的引擎（`src-tauri/Cargo.toml` 里依赖它，或当期版本正在接它；隔几层的也算，如 engine-pdf 用的 engine-core）在 `~/Documents/GitHub/personal-engine-studio/engine-*`，可以直接改、照那边的规矩提交和打 tag，不用另开会话；动之前读它的 `CLAUDE.md`、`HANDOFF.md`、`ROADMAP.md`。细则（改已有接口先问、版本号、开发时怎么指本机路径、push 先后）见引擎 `CLAUDE.md`「二」末尾「改用到的引擎」（总仓库 `docs/decisions/0009`）。没用到的引擎只读。
+- **引擎的会话来改 Peck**（2026-12-01 站主定，总仓库 `docs/decisions/0017`）：Peck 用到的引擎（直接、间接用到的和当期正在接的）的会话可以直接改 Peck：改钉、跟着改调用的代码、优化接口，不用另开会话。必读本文件，照这里的规矩做（「开工前」第 5 条的自验、Git、清理、`HANDOFF.md`、正式版）。版本是「开工前」第 3 条的例外，不用先问程度：Peck 正在做某一版就算进那一版；没在做新版时算小幅优化（如 1.4.1 → 1.4.2），照「版本」做完自动更新正式版（钉的 tag 要已经推上 GitHub，没推先用 `[patch]` 指本机路径提交，正式版等推了、换回钉 tag 再装）。要给 Peck 加功能、改界面和站主看得见的行为，照旧先问。
+- **统一钉最新版本**（同上）：Peck 引用的引擎都钉它最新的 tag，即使只用到其中一部分（engine-pdf 不开 `pdfium`）；开了哪些 feature、用哪些工具写在 `docs/architecture.md`。
 - 例外：visual-atelier（`~/Documents/GitHub/visual-atelier`，Peck 的方案在 `schemes/peck/`）。**用到它就先读它的 `CLAUDE.md`**；在那边做事照它的规矩：版本、Git、提交信息（`v<Atelier 的版本>: …`）、自己打 tag、几个会话一起做，不照本文件的「版本」「Git」。这边的会话对它有全部权限（站主 2026-11-27）：Atelier 本体（`bench/`、共用的 `tooling/`、`skills/`、`docs/`、根目录的规则和配置）和 Peck 负责的那块（`schemes/peck/`、`canvases/peck-*/`）都能直接编辑、优化、更新、提交、打 tag，不用问、不用另开会话；用的时候发现 Atelier 不顺就回那边改，记进它的 `CHANGELOG.md`。只有两件先问站主：改别的项目的方案（Pomelo、Pith、Vermilion）；给 Atelier 加新功能（修小毛病、改顺手的直接做）。那边还有别的会话：别人没提交的改动别动、别还原，只提交自己改的。细则见 Atelier `CLAUDE.md`「几个会话怎么分」。
 - `src/vendor/peck/` 是 Atelier 方案 `peck` 同步来的，不手改，要改回那边改；方案里的资产要站主批了才算定（Atelier 的「待批」到「已批准」）。
 - 不接 Google 的 Antigravity（条款风险），以后也不加回来。
