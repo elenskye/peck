@@ -112,7 +112,7 @@ impl AgentBackend for ClaudeCodeBackend {
     }
 
     fn caps(&self) -> AgentCaps {
-        AgentCaps::claude_code()
+        AgentCaps::for_engine("claude-code")
     }
 
     fn run(

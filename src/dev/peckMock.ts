@@ -49,10 +49,7 @@ function context(o: DemoOptions, conversation: number, tools: number): ReplayEve
   };
 }
 
-export const PECK_CAPS: AgentCaps = {
-  streaming: true, reasoningReplay: true, tools: "peck", approvals: "live", askUser: true, steer: true, interrupt: true,
-  resume: true, mcpInject: false, usage: "per_turn", cost: "priced", quota: false, switchModel: true, needsTty: false,
-};
+export const PECK_CAPS: AgentCaps = { steer: true, resume: true };
 
 const chunks = (text: string, size = 6): string[] => {
   const chars = [...text];
@@ -114,7 +111,6 @@ export function peckDemo(runId: string, files: Record<string, string>, prompt = 
   const editRound = (id: string, extra: ReplayEvent[] = []): ReplayEvent[] => [
     tool(id, "write_patch", "edit", `改 ${editPath}`, { edits: [{ path: editPath, old_text: first, new_text: `// 待办：标题改成中文（Peck Loop 演示）\n${first}` }] }),
     done(id, `改好了 1 处：\n\n${editPath} 第 1 行：\n${num(after.split("\n").slice(0, 4))}`, { diff: [{ path: editPath, change: "modified", additions: 1, deletions: 0, patch }] }),
-    { type: "diff.updated", files: [{ path: editPath, change: "modified", additions: 1, deletions: 0, patch }] },
     ...extra,
   ];
   const edited = { path: editPath, before, after };
@@ -155,7 +151,6 @@ export function peckDemo(runId: string, files: Record<string, string>, prompt = 
       usage(600, 140, 6500, 0.00024),
       tool("c4", "write_patch", "edit", `改 ${editPath}`, { edits: [{ path: editPath, old_text: first, new_text: `// 待办：标题改成中文（Peck Loop 演示）\n${first}` }] }),
       done("c4", `改好了 1 处：\n\n${editPath} 第 1 行：\n${num(after.split("\n").slice(0, 4))}`, { diff: [{ path: editPath, change: "modified", additions: 1, deletions: 0, patch }] }),
-      { type: "diff.updated", files: [{ path: editPath, change: "modified", additions: 1, deletions: 0, patch }] },
     ],
     [
       context(o, 2100, 4300),

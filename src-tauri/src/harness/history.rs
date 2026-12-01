@@ -442,7 +442,7 @@ pub(crate) fn review(store: &Arc<Mutex<Store>>, run_id: &str, keep: Vec<String>,
         }
         (db.run_engine(run_id).ok().flatten().unwrap_or_else(|| "peck".into()), saved)
     };
-    let sink = EventSink::new(run_id.to_string(), None, engine, Some(store.clone()), |_| {});
+    let sink = EventSink::new(run_id.to_string(), engine, Some(store.clone()), |_| {});
     let skipped = skip.iter().filter_map(|n| clean_note(n)).collect();
     Ok(sink.emit(EventBody::MemoryReviewed { saved, skipped }))
 }
@@ -450,7 +450,6 @@ pub(crate) fn review(store: &Arc<Mutex<Store>>, run_id: &str, keep: Vec<String>,
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::flow::DispatchPlan;
 
     fn temp_store() -> (std::path::PathBuf, Store, crate::workspace::Workspace) {
         let root = std::env::temp_dir().join(format!("peck-history-{}", uuid::Uuid::new_v4()));
@@ -470,8 +469,7 @@ mod tests {
     }
 
     fn add_run(store: &mut Store, session: &str, number: u64, prompt: &str, summary: &str) -> String {
-        let plan = DispatchPlan { steps: vec![] };
-        let mut r = store.create_run(session, prompt, number, &plan).unwrap();
+        let mut r = store.create_run(session, prompt, number).unwrap();
         r.status = RunStatus::Succeeded;
         r.summary = Some(summary.into());
         store.save_run(&r).unwrap();
@@ -543,7 +541,7 @@ mod tests {
         let s = store.create_session(&ws.id, None).unwrap();
         let run = add_run(&mut store, &s.id, 601, "x", "y");
         let store = Arc::new(Mutex::new(store));
-        EventSink::new(run.clone(), None, "peck", Some(store.clone()), |_| {})
+        EventSink::new(run.clone(), "peck", Some(store.clone()), |_| {})
             .emit(EventBody::MemoryProposed { notes: vec!["测试用 pnpm test".into(), "别动 vendor/".into()] });
         let e = review(&store, &run, vec!["测试用 pnpm test".into()], vec!["别动 vendor/".into()]).unwrap();
         assert!(matches!(&e.body, EventBody::MemoryReviewed { saved, skipped } if saved.len() == 1 && skipped.len() == 1));

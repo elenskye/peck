@@ -2,7 +2,7 @@
 // 只在浏览器里用，刷新重置。用词照 docs/design.md。
 import type { ApiStatus } from "@/lib/api";
 import type { AgentCaps, AgentEvent, FileDiff, ToolKind } from "@/lib/agentEvents";
-import type { FileChangeKind, RunRecord, Session, StepDescriptor, Workspace } from "@/lib/types";
+import type { FileChangeKind, RunRecord, Session, Workspace } from "@/lib/types";
 import type { ReplayEvent } from "@/dev/gatewayMock";
 import type { PromptItem } from "@/lib/ipc";
 
@@ -37,10 +37,7 @@ export const MOCK_SESSIONS: Session[] = [
 
 // ---------- 任务记录和事件日志 ----------
 
-const SEED_CAPS: AgentCaps = {
-  streaming: true, reasoningReplay: true, tools: "peck", approvals: "live", askUser: true, steer: true, interrupt: true,
-  resume: true, mcpInject: false, usage: "per_turn", cost: "priced", quota: false, switchModel: true, needsTty: false,
-};
+const SEED_CAPS: AgentCaps = { steer: true, resume: true };
 
 const started = (engine: string, model: string | null = null): ReplayEvent => ({ type: "session.started", engine, model, caps: SEED_CAPS, tools: [], mcp: [] });
 const say = (id: string, text: string): ReplayEvent => ({ type: "message.completed", itemId: id, text });
@@ -52,10 +49,6 @@ const turnEnd = (reason: "done" | "error" = "done", error: string | null = null)
 /** 编上号、按时间排开（从 `from` 起，每条隔 `gap` 毫秒）。 */
 const stamp = (events: ReplayEvent[], from: number, gap: number): AgentEvent[] => events.map((e, i) => ({ ...(e as object), seq: i, at: from + i * gap }) as AgentEvent);
 
-/** 只有一步的任务记录（现在的任务都这样）。 */
-function step(runId: string, agentId: string, label: string, status: StepDescriptor["status"], from: number, to?: number): StepDescriptor {
-  return { id: `${runId}-step-1`, stepIndex: 0, agentId, agentName: label, title: label, status, startedAt: from, ...(to ? { finishedAt: to, durationMs: to - from } : {}) };
-}
 const file = (path: string, kind: FileChangeKind, additions: number, deletions: number) => ({ path, kind, additions, deletions });
 
 
@@ -63,7 +56,6 @@ const run12: RunRecord = {
   id: "run-12", number: 12, sessionId: "task-12",
   prompt: "给笔记列表顶部加一个搜索框，按标题和正文模糊匹配，输入时实时过滤，清空后恢复全部。",
   status: "running", startedAt: NOW - 6 * MIN,
-  steps: [step("run-12", "peck", "Peck · Claude Fable 5.2", "running", NOW - 6 * MIN)],
   files: [file("src/components/SearchBox.tsx", "create", 12, 0)],
   who: "api:anthropic/claude-fable-5-2", permission: "edit",
 };
@@ -73,7 +65,6 @@ const run11: RunRecord = {
   prompt: "把界面里所有日期显示统一成 YYYY-MM-DD，用一个共用的格式化函数。",
   status: "succeeded", startedAt: NOW - 3 * HOUR + 2_000, finishedAt: NOW - 3 * HOUR + 4 * MIN,
   summary: "新增 formatDate，替换了 2 处日期显示。pnpm check 通过。",
-  steps: [step("run-11", "grok", "Grok", "succeeded", NOW - 3 * HOUR + 2_000, NOW - 3 * HOUR + 4 * MIN)],
   files: [file("src/lib/date.ts", "create", 9, 0), file("src/pages/NoteList.tsx", "modify", 2, 1), file("src/pages/NoteDetail.tsx", "modify", 2, 1)],
   who: "cli:grok", permission: "edit",
 };
@@ -83,7 +74,6 @@ const run10: RunRecord = {
   prompt: "导出 Markdown 的时候把笔记的标签写进文件头（YAML front matter）。",
   status: "succeeded", startedAt: NOW - 1 * DAY + 2_000, finishedAt: NOW - 1 * DAY + 9 * MIN,
   summary: "导出时写入 tags 字段，补了一个单元测试。vitest 3 个用例通过。",
-  steps: [step("run-10", "peck", "Peck · DeepSeek V4.1 Flash 1017", "succeeded", NOW - 1 * DAY + 2_000, NOW - 1 * DAY + 9 * MIN)],
   files: [file("src/lib/export.ts", "modify", 7, 1), file("src/lib/export.test.ts", "modify", 11, 0)],
   who: "api:deepseek/deepseek-flash", permission: "edit",
 };
@@ -93,7 +83,6 @@ const run9: RunRecord = {
   prompt: "设置里加一个「通知」开关，默认开，关了以后任务完成不发 macOS 通知。",
   status: "succeeded", startedAt: NOW - 1 * HOUR - 30 * MIN + 2_000, finishedAt: NOW - 1 * HOUR,
   summary: "settings.rs 加了 notifications 字段（默认 true），notify.rs 发通知前读开关。cargo test 通过。",
-  steps: [step("run-9", "peck", "Peck · DeepSeek V4.1 Flash 1017", "succeeded", NOW - 1 * HOUR - 30 * MIN + 2_000, NOW - 1 * HOUR)],
   files: [file("src-tauri/src/settings.rs", "modify", 6, 0), file("src-tauri/src/notify.rs", "modify", 3, 1)],
   who: "api:deepseek/deepseek-flash", permission: "edit",
 };
@@ -103,7 +92,6 @@ const run8: RunRecord = {
   prompt: "有任务在跑的时候把菜单栏小图标换成带点的那个。",
   status: "failed", startedAt: NOW - 5 * HOUR + 2_000, finishedAt: NOW - 5 * HOUR + 2 * MIN,
   summary: "没做完：Grok 没登录：在终端跑 grok login 再试。",
-  steps: [step("run-8", "grok", "Grok", "failed", NOW - 5 * HOUR + 2_000, NOW - 5 * HOUR + 2 * MIN)],
   files: [],
   who: "cli:grok", permission: "edit",
 };
@@ -113,7 +101,6 @@ const run7: RunRecord = {
   prompt: "限流中间件改成可以按路由单独配置阈值，没配的用全局默认。",
   status: "succeeded", startedAt: NOW - 2 * DAY + 2_000, finishedAt: NOW - 2 * DAY + 11 * MIN,
   summary: "Grok 改了 3 个文件。go test ./... 通过。",
-  steps: [step("run-7", "grok", "Grok", "succeeded", NOW - 2 * DAY + 2_000, NOW - 2 * DAY + 11 * MIN)],
   files: [file("internal/ratelimit/config.go", "modify", 14, 2), file("internal/ratelimit/middleware.go", "modify", 9, 3), file("internal/ratelimit/middleware_test.go", "modify", 22, 0)],
   who: "cli:grok", permission: "edit",
 };
@@ -123,7 +110,6 @@ const run6: RunRecord = {
   prompt: "/healthz 的返回里带上构建版本号和提交号。",
   status: "succeeded", startedAt: NOW - 6 * DAY + 2_000, finishedAt: NOW - 6 * DAY + 4 * MIN,
   summary: "/healthz 加了 version、commit 两个字段，构建时注入。go test ./... 通过。",
-  steps: [step("run-6", "grok", "Grok", "succeeded", NOW - 6 * DAY + 2_000, NOW - 6 * DAY + 4 * MIN)],
   files: [],
   who: "cli:grok", permission: "edit",
 };

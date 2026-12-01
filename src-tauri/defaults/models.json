@@ -715,26 +715,22 @@
     {
       "id": "claude-code",
       "label": "Claude Code",
-      "command": "claude",
-      "protocol": "stream-json"
+      "command": "claude"
     },
     {
       "id": "codex",
       "label": "Codex",
-      "command": "codex",
-      "protocol": "app-server"
+      "command": "codex"
     },
     {
       "id": "muse",
       "label": "Muse",
-      "command": "muse",
-      "protocol": "exec-json"
+      "command": "muse"
     },
     {
       "id": "grok",
       "label": "Grok",
-      "command": "grok",
-      "protocol": "acp"
+      "command": "grok"
     }
   ]
 }

@@ -384,8 +384,6 @@ pub struct UndoFile {
     pub path: String,
     /// 任务对它做了什么：`create`（撤销时删掉）、`modify`、`delete`（撤销时写回任务前的样子）。
     pub kind: String,
-    /// 任务做完以后这个文件又变过（站主自己改的，或后来的任务改的）；撤销一样会回到任务前。
-    pub changed_since: bool,
 }
 
 /// 一次任务从开始到做完改了哪些文件（测试里核对快照记录用）。
@@ -456,28 +454,10 @@ impl ShadowRepo {
 pub fn undo_preview(record: &RunSnapshotRecord) -> Result<(ShadowRepo, UndoPreview), String> {
     let repo = ShadowRepo::with_shadow_dir(&record.workspace_path, &record.shadow_dir)?;
     let now_tree = repo.create_snapshot(&format!("{}-before-undo", record.run_id))?;
-    // 没有步骤收尾过（比如刚开始就被打断）时，拿现在的样子当任务后的样子。
-    let after_tree = if record.latest_tree == record.base_tree {
-        now_tree.clone()
-    } else {
-        record.latest_tree.clone()
-    };
+    // 没有收尾过（比如刚开始就被打断）时，拿现在的样子当任务后的样子。
+    let after_tree = if record.latest_tree == record.base_tree { now_tree } else { record.latest_tree.clone() };
     let changed = repo.diff_changeset(&record.base_tree, &after_tree)?;
-    let since: std::collections::HashSet<String> = repo
-        .diff_changeset(&after_tree, &now_tree)?
-        .files
-        .into_iter()
-        .map(|f| f.path)
-        .collect();
-    let files = changed
-        .files
-        .into_iter()
-        .map(|f| UndoFile {
-            changed_since: since.contains(&f.path),
-            path: f.path,
-            kind: f.kind,
-        })
-        .collect();
+    let files = changed.files.into_iter().map(|f| UndoFile { path: f.path, kind: f.kind }).collect();
     Ok((
         repo,
         UndoPreview {
@@ -497,14 +477,9 @@ fn extra_undo(record: &RunSnapshotRecord) -> Result<Vec<(ShadowRepo, ExtraSnapsh
         }
         let repo = ShadowRepo::with_shadow_dir(&extra.root, &extra.shadow_dir)?;
         let now_tree = repo.create_snapshot(&format!("{}-extra-before-undo", record.run_id))?;
-        let after = if extra.latest_tree == extra.base_tree { now_tree.clone() } else { extra.latest_tree.clone() };
+        let after = if extra.latest_tree == extra.base_tree { now_tree } else { extra.latest_tree.clone() };
         let changed = repo.diff_changeset(&extra.base_tree, &after)?;
-        let since: std::collections::HashSet<String> = repo.diff_changeset(&after, &now_tree)?.files.into_iter().map(|f| f.path).collect();
-        let files = changed
-            .files
-            .into_iter()
-            .map(|f| UndoFile { changed_since: since.contains(&f.path), path: f.path, kind: f.kind })
-            .collect();
+        let files = changed.files.into_iter().map(|f| UndoFile { path: f.path, kind: f.kind }).collect();
         out.push((repo, extra.clone(), files));
     }
     Ok(out)
@@ -795,9 +770,7 @@ mod tests {
             preview.files.iter().map(|f| (f.path.as_str(), f)).collect();
         assert_eq!(preview.files.len(), 3);
         assert_eq!(by_path["src/a.txt"].kind, "modify");
-        assert!(by_path["src/a.txt"].changed_since);
         assert_eq!(by_path["gone.txt"].kind, "delete");
-        assert!(!by_path["gone.txt"].changed_since);
         assert_eq!(by_path["src/new/deep/b.txt"].kind, "create");
 
         undo_run(&record).unwrap();

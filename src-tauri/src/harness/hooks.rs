@@ -228,7 +228,7 @@ pub async fn ask_cli(backend: &dyn AgentBackend, engine: &str, mut task: AgentTa
     let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
     let said: Arc<Mutex<String>> = Arc::default();
     let (heard, stop) = (said.clone(), tx.clone());
-    let sink = EventSink::new(task.run_id.clone(), None, engine, None, move |e: &crate::gateway::event::AgentEvent| match &e.body {
+    let sink = EventSink::new(task.run_id.clone(), engine, None, move |e: &crate::gateway::event::AgentEvent| match &e.body {
         EventBody::MessageCompleted { text, .. } if !text.trim().is_empty() => {
             if let Ok(mut s) = heard.lock() {
                 *s = text.clone();
@@ -311,7 +311,7 @@ mod tests {
         let forwarded: Arc<Mutex<Vec<EventBody>>> = Arc::default();
         let forward = |to: Arc<Mutex<Vec<EventBody>>>| move |body: EventBody| to.lock().unwrap().push(body);
         // 续上刚才的会话、只读、不挂 Peck 的工具；只把用量转出来，回答不进记录。
-        let cli = FakeCli { caps: AgentCaps::codex(), events: vec![reply("先想一下"), usage.clone(), reply("v1.0.1: fix some problems")], seen: seen.clone(), waits: false };
+        let cli = FakeCli { caps: AgentCaps::for_engine("codex"), events: vec![reply("先想一下"), usage.clone(), reply("v1.0.1: fix some problems")], seen: seen.clone(), waits: false };
         let answer = ask_cli(&cli, "codex", task(Some("s1")), "一行提交说明", forward(forwarded.clone())).await;
         assert_eq!(answer.as_deref(), Some("v1.0.1: fix some problems"));
         let got = seen.lock().unwrap()[0].clone();
@@ -322,11 +322,11 @@ mod tests {
         assert!(matches!(forwarded.lock().unwrap()[0], EventBody::UsageUpdated { .. }));
         // 它想动手（要审批）：打断，不等；没答出来就是没有。
         let wants = EventBody::ApprovalRequested { reason: None, request_id: "a1".into(), call_id: None, kind: ToolKind::Run, title: "跑 git commit".into(), detail: None, high_risk: false, options: vec![] };
-        let cli = FakeCli { caps: AgentCaps::codex(), events: vec![wants], seen: seen.clone(), waits: true };
+        let cli = FakeCli { caps: AgentCaps::for_engine("codex"), events: vec![wants], seen: seen.clone(), waits: true };
         assert_eq!(ask_cli(&cli, "codex", task(Some("s1")), "一行", forward(forwarded.clone())).await, None);
         // 没有会话号可续：不问，引擎都不起。
         let before = seen.lock().unwrap().len();
-        let cli = FakeCli { caps: AgentCaps::codex(), events: vec![reply("v1.0.1: x")], seen: seen.clone(), waits: false };
+        let cli = FakeCli { caps: AgentCaps::for_engine("codex"), events: vec![reply("v1.0.1: x")], seen: seen.clone(), waits: false };
         assert_eq!(ask_cli(&cli, "codex", task(None), "一行", forward(forwarded.clone())).await, None);
         assert_eq!(seen.lock().unwrap().len(), before);
     }

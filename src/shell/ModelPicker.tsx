@@ -22,10 +22,7 @@ const PLOOP_ENTRY: ModelEntry = {
   providerLabel: "Peck Loop",
   available: true,
   efforts: [],
-  caps: {
-    streaming: true, reasoningReplay: false, tools: "engine", approvals: "live", askUser: true, steer: false, interrupt: true,
-    resume: false, mcpInject: false, usage: "per_turn", cost: "estimated", quota: false, switchModel: false, needsTty: false,
-  },
+  caps: { steer: false, resume: false },
 };
 
 /** 能选的：用得了的，加上 PLOOP（有一个能用的 API 模型才有）。 */

@@ -21,7 +21,6 @@ use std::collections::HashSet;
 pub struct MuseConverter {
     cwd: Option<String>,
     asked: HashSet<String>,
-    context: (Option<u64>, Option<u64>),
     last_quota: Option<Value>,
     /// 审查员、规则放行过一次就提示过了：一个任务只说一次（原来每一步后面一行，满屏都是）。拦下的每次都说。
     told_allowed: bool,
@@ -32,7 +31,6 @@ impl MuseConverter {
         Self {
             cwd,
             asked: HashSet::new(),
-            context: (None, None),
             last_quota: None,
             told_allowed: false,
         }
@@ -323,7 +321,7 @@ impl MuseConverter {
                 vec![EventBody::SessionStarted {
                     engine: "muse".into(),
                     model: s["modelId"].as_str().map(str::to_string),
-                    caps: AgentCaps::muse(),
+                    caps: AgentCaps::for_engine("muse"),
                     tools: vec![],
                     mcp: vec![],
                     session_ref: s["sessionId"].as_str().map(str::to_string),
@@ -389,10 +387,9 @@ impl MuseConverter {
                 vec![super::ask_event(Self::input_id(id), &questions, true, |q| q["selection"]["mode"] == "multiple")]
             }
             "session/contextUsage" => {
-                self.context = (p["usedTokens"].as_u64(), p["windowTokens"].as_u64());
                 // 小环（v1.1.7）：`pressure` 是 warning / blocked 就变琥珀。
-                match self.context.0 {
-                    Some(used) => vec![super::cli_context("Muse", used, self.context.1, matches!(p["pressure"].as_str(), Some("warning" | "blocked")))],
+                match p["usedTokens"].as_u64() {
+                    Some(used) => vec![super::cli_context("Muse", used, p["windowTokens"].as_u64(), matches!(p["pressure"].as_str(), Some("warning" | "blocked")))],
                     None => vec![],
                 }
             }
@@ -410,8 +407,6 @@ impl MuseConverter {
                         cache_write: write,
                         reasoning: None,
                         web_searches: None,
-                        context_used: self.context.0,
-                        context_window: self.context.1,
                     },
                     cost: Cost::unknown(),
                     scope: UsageScope::Cumulative,

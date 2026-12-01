@@ -346,7 +346,7 @@ impl AcpConverter {
                     .map(str::to_string);
                 if model.is_some() && model != self.model {
                     self.model = model.clone();
-                    return vec![EventBody::SessionConfigChanged { model, permission: None, effort: None }];
+                    return vec![EventBody::SessionConfigChanged { model }];
                 }
                 vec![]
             }
@@ -392,8 +392,6 @@ impl AcpConverter {
                     cache_write: write,
                     reasoning: n("reasoningTokens").or(n("thoughtTokens")),
                     web_searches: None,
-                    context_used: None,
-                    context_window: None,
                 },
                 cost: match ticks {
                     // Grok 的花费单位：1 美元 = 10¹⁰ ticks（CLI 自己估的）。

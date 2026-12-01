@@ -18,7 +18,6 @@ pub struct EventSink {
 
 struct Inner {
     run_id: String,
-    step_id: Option<String>,
     engine: String,
     seq: AtomicU64,
     store: Option<Arc<Mutex<Store>>>,
@@ -33,7 +32,6 @@ impl EventSink {
     /// `store` 为空时不落日志（测试、ONE SHOT 之类不记的）。序号接着这个任务已有的往后编。
     pub fn new(
         run_id: impl Into<String>,
-        step_id: Option<String>,
         engine: impl Into<String>,
         store: Option<Arc<Mutex<Store>>>,
         out: impl Fn(&AgentEvent) + Send + Sync + 'static,
@@ -46,7 +44,6 @@ impl EventSink {
         Self {
             inner: Arc::new(Inner {
                 run_id,
-                step_id,
                 engine: engine.into(),
                 seq: AtomicU64::new(next),
                 store,
@@ -63,7 +60,7 @@ impl EventSink {
     pub fn memory(engine: impl Into<String>) -> (Self, Arc<Mutex<Vec<AgentEvent>>>) {
         let events = Arc::new(Mutex::new(Vec::new()));
         let sink_events = events.clone();
-        let sink = Self::new("memory", None, engine, None, move |e: &AgentEvent| {
+        let sink = Self::new("memory", engine, None, move |e: &AgentEvent| {
             if let Ok(mut v) = sink_events.lock() {
                 v.push(e.clone());
             }
@@ -118,7 +115,6 @@ impl EventSink {
                 .and_then(|s| {
                     s.append_agent_event(
                         &self.inner.run_id,
-                        self.inner.step_id.as_deref(),
                         self.engine(),
                         &event,
                         raw.as_ref(),
@@ -174,18 +170,16 @@ impl Store {
     pub fn append_agent_event(
         &self,
         run_id: &str,
-        step_id: Option<&str>,
         engine: &str,
         event: &AgentEvent,
         raw: Option<&Value>,
     ) -> StoreResult<()> {
         self.conn.execute(
-            "INSERT INTO agent_events(run_id, seq, step_id, at, engine, type, event, raw)
-             VALUES(?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+            "INSERT INTO agent_events(run_id, seq, at, engine, type, event, raw)
+             VALUES(?1, ?2, ?3, ?4, ?5, ?6, ?7)",
             params![
                 run_id,
                 event.seq as i64,
-                step_id,
                 event.at,
                 engine,
                 event.body.type_name(),
@@ -270,10 +264,10 @@ mod tests {
             model: None,
         };
         let started = |engine: &str| -> EventBody {
-            serde_json::from_value(json!({"type": "session.started", "engine": engine, "model": "muse-spark-1.3", "caps": crate::gateway::caps::AgentCaps::muse(), "sessionRef": "s1"})).unwrap()
+            serde_json::from_value(json!({"type": "session.started", "engine": engine, "model": "muse-spark-1.3", "caps": crate::gateway::caps::AgentCaps::for_engine("muse"), "sessionRef": "s1"})).unwrap()
         };
         let store = temp_store();
-        let sink = EventSink::new("run-cost", None, "muse", Some(store.clone()), |_| {});
+        let sink = EventSink::new("run-cost", "muse", Some(store.clone()), |_| {});
         // 还不知道模型：照旧是未知。
         let early = sink.emit(usage());
         assert!(matches!(early.body, EventBody::UsageUpdated { cost: Cost { usd: None, .. }, .. }));
@@ -289,7 +283,7 @@ mod tests {
         {
             let db = store.lock().unwrap();
             for (seq, body) in [(0, started("muse")), (1, usage())] {
-                db.append_agent_event("run-old", None, "muse", &AgentEvent { seq, at: 1, subagent_id: None, body }, None).unwrap();
+                db.append_agent_event("run-old", "muse", &AgentEvent { seq, at: 1, subagent_id: None, body }, None).unwrap();
             }
         }
         let old = store.lock().unwrap().agent_events("run-old").unwrap();
@@ -309,7 +303,7 @@ mod tests {
             QuotaWindow { label: "5 小时".into(), used_percent: Some(6.0), resets_at: Some(1) },
             QuotaWindow { label: "每周".into(), used_percent: Some(2.0), resets_at: Some(2) },
         ];
-        let sink = EventSink::new("r-default", None, "muse", Some(store.clone()), |_| {});
+        let sink = EventSink::new("r-default", "muse", Some(store.clone()), |_| {});
         sink.emit(EventBody::QuotaUpdated { provider: "muse".into(), windows });
         let cards = store.lock().unwrap().usage_snapshots().unwrap();
         let card = cards.get("muse-code").expect("Muse 的卡片");
@@ -324,7 +318,7 @@ mod tests {
         let store = temp_store();
         let seen = Arc::new(Mutex::new(Vec::new()));
         let seen2 = seen.clone();
-        let sink = EventSink::new("run-1", Some("s1".into()), "codex", Some(store.clone()), move |e| {
+        let sink = EventSink::new("run-1", "codex", Some(store.clone()), move |e| {
             seen2.lock().unwrap().push(e.seq)
         });
         sink.emit(EventBody::TurnStarted { turn_id: "t1".into() });
@@ -340,7 +334,7 @@ mod tests {
         );
         assert_eq!(*seen.lock().unwrap(), vec![0, 1]);
 
-        let again = EventSink::new("run-1", None, "codex", Some(store.clone()), |_| {});
+        let again = EventSink::new("run-1", "codex", Some(store.clone()), |_| {});
         assert_eq!(
             again
                 .emit(EventBody::Notice {

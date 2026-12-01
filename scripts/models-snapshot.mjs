@@ -120,12 +120,12 @@ function outputLimits(entries) {
   }
 }
 
-// CLI 引擎：command 是可执行文件名（设置里的「CLI 目录」或 PATH 里找）。
+// CLI 引擎：command 是可执行文件名（设置里的「CLI 目录」或 PATH 里找）；各家的接口见 architecture「CLI 四家」。
 const ENGINES = [
-  { id: "claude-code", label: "Claude Code", command: "claude", protocol: "stream-json" },
-  { id: "codex", label: "Codex", command: "codex", protocol: "app-server" },
-  { id: "muse", label: "Muse", command: "muse", protocol: "exec-json" },
-  { id: "grok", label: "Grok", command: "grok", protocol: "acp" },
+  { id: "claude-code", label: "Claude Code", command: "claude" },
+  { id: "codex", label: "Codex", command: "codex" },
+  { id: "muse", label: "Muse", command: "muse" },
+  { id: "grok", label: "Grok", command: "grok" },
 ];
 
 function price(cost) {

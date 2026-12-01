@@ -146,8 +146,6 @@ pub struct EngineSpec {
     pub label: String,
     /// 可执行文件名。
     pub command: String,
-    /// `app-server`、`stream-json`、`exec-json`、`acp`。
-    pub protocol: String,
 }
 
 pub fn catalog() -> &'static Catalog {
@@ -263,25 +261,9 @@ pub struct ModelEntry {
     /// CLI 引擎当前用的账号（设置里起的名字，比如「工作」）。API 和没配账号的为空。
     #[serde(default)]
     pub account: Option<String>,
-    /// 转换器按哪个版本的 CLI 写的（录夹具时的版本）。和 `version` 里的版本号不一样就提示「格式可能变了」。
-    #[serde(default)]
-    pub tested_version: Option<String>,
     /// CLI 在哪找到的（家目录写成 `~`）。设置里给站主看。
     #[serde(default)]
     pub location: Option<String>,
-}
-
-/// 录夹具时各家 CLI 的版本（2026-11-12）。升级 CLI 后重录夹具、确认转换器没问题再改这里。
-pub const TESTED_VERSIONS: [(&str, &str); 4] = [
-    ("claude-code", "2.1.322"),
-    ("codex", "0.167.2"),
-    // 夹具是 1.4.15 录的；1.4.18 在 2026-11-13 真跑核对过，事件的格式没变。
-    ("muse", "1.4.18"),
-    ("grok", "1.0.77"),
-];
-
-pub fn tested_version(engine: &str) -> Option<String> {
-    TESTED_VERSIONS.iter().find(|(e, _)| *e == engine).map(|(_, v)| v.to_string())
 }
 
 /// 哪些东西能用。
@@ -392,7 +374,6 @@ pub fn model_entries(catalog: &Catalog, available: &Availability) -> Vec<ModelEn
             caps: AgentCaps::peck_loop(),
             version: None,
             account: None,
-            tested_version: None,
             location: None,
         });
     }
@@ -416,21 +397,10 @@ pub fn model_entries(catalog: &Catalog, available: &Availability) -> Vec<ModelEn
             caps,
             version: probe.and_then(|p| p.version.clone()),
             account: None,
-            tested_version: tested_version(&engine.id),
             location: probe.and_then(|p| p.location.clone()),
         });
     }
     out
-}
-
-#[cfg(test)]
-mod version_tests {
-    use super::*;
-
-    #[test]
-    fn removed_engines_have_no_tested_version() {
-        assert_eq!(tested_version("antigravity"), None);
-    }
 }
 
 #[cfg(test)]
@@ -572,8 +542,6 @@ mod tests {
         );
         assert!(get("cli:codex").available);
         assert_eq!(get("cli:codex").version.as_deref(), Some("0.167.2"));
-        assert_eq!(get("cli:codex").tested_version.as_deref(), Some("0.167.2"));
-        assert_eq!(get("api:anthropic/claude-haiku-5-5").tested_version, None);
         assert!(!get("cli:grok").available);
         // v0.8 起接力、审查在 AGENTS 里任意两家搭，列表里不再有固定的「流程」。
         assert!(!entries.iter().any(|e| e.id.starts_with("flow:")));

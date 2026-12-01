@@ -118,10 +118,6 @@ impl Store {
             "DELETE FROM agent_events WHERE run_id IN (SELECT id FROM runs WHERE session_id=?1)",
             [session_id],
         )?;
-        tx.execute(
-            "DELETE FROM steps WHERE run_id IN (SELECT id FROM runs WHERE session_id=?1)",
-            [session_id],
-        )?;
         // v0.8 以前的旧 API 层、对话消息表的行指着任务（外键）：调用记录断开、消息删掉。
         tx.execute(
             "UPDATE api_tasks SET run_id=NULL WHERE run_id IN (SELECT id FROM runs WHERE session_id=?1)",
@@ -406,7 +402,7 @@ mod tests {
         let mk = |n: u64, status: &str| {
             let s = store.create_session("ws-a", Some(format!("任务 {n}"))).unwrap();
             store.conn.execute(
-                "INSERT INTO runs(id, number, session_id, record, plan) VALUES(?1, ?2, ?3, ?4, '{}')",
+                "INSERT INTO runs(id, number, session_id, record) VALUES(?1, ?2, ?3, ?4)",
                 params![format!("run-{n}"), n, s.id, format!("{{\"status\":\"{status}\"}}")],
             ).unwrap();
             s
@@ -453,7 +449,7 @@ mod tests {
 
         // 旧 API 层的记录指着这个任务（外键）：删任务不能因为它失败，调用记录留着。
         store.conn.execute(
-            "INSERT INTO runs(id, number, session_id, record, plan) VALUES('run-x', 9001, ?1, '{}', '{}')",
+            "INSERT INTO runs(id, number, session_id, record) VALUES('run-x', 9001, ?1, '{}')",
             [&s.id],
         ).unwrap();
         store.conn.execute("INSERT INTO api_tasks(id, run_id, role, status) VALUES('t1', 'run-x', 'worker', 'done')", []).unwrap();

@@ -1,7 +1,7 @@
 //! Codex `app-server`（stdio JSON-RPC）→ 统一事件。只看服务端发来的行（通知和服务端请求）；
 //! Peck 回的审批由引擎那一层发 `approval.resolved`。协议按本机版本：`codex app-server generate-ts`。
 
-use super::{count_lines, raw_kind, relative, short, split_unified_diff, LineConverter};
+use super::{count_lines, raw_kind, relative, short, LineConverter};
 use crate::gateway::caps::AgentCaps;
 use crate::gateway::event::{
     ApprovalDecision, Cost, EventBody, FileChange, FileDiff, NoticeLevel, PlanStatus, PlanStep,
@@ -333,7 +333,7 @@ fn mcp_text(result: &Value) -> String {
         .unwrap_or_default()
 }
 
-fn usage(tokens: &Value, window: Option<u64>, context_used: Option<u64>) -> TokenUsage {
+fn usage(tokens: &Value) -> TokenUsage {
     let n = |k: &str| tokens[k].as_u64();
     let cached = n("cachedInputTokens").unwrap_or(0);
     let cache_write = n("cacheWriteInputTokens").unwrap_or(0);
@@ -345,8 +345,6 @@ fn usage(tokens: &Value, window: Option<u64>, context_used: Option<u64>) -> Toke
         cache_write: Some(cache_write),
         reasoning: n("reasoningOutputTokens"),
         web_searches: None,
-        context_used,
-        context_window: window,
     }
 }
 
@@ -452,7 +450,7 @@ impl CodexConverter {
                 vec![EventBody::SessionStarted {
                     engine: "codex".into(),
                     model: t["model"].as_str().map(str::to_string),
-                    caps: AgentCaps::codex(),
+                    caps: AgentCaps::for_engine("codex"),
                     tools: vec![],
                     mcp: vec![],
                     session_ref: t["id"].as_str().map(str::to_string),
@@ -502,9 +500,6 @@ impl CodexConverter {
                     text: str_of(params, "delta"),
                 }]
             }
-            "turn/diff/updated" => vec![EventBody::DiffUpdated {
-                files: split_unified_diff(params["diff"].as_str().unwrap_or(""), self.cwd.as_deref()),
-            }],
             "turn/plan/updated" => vec![EventBody::PlanUpdated {
                 steps: params["plan"]
                     .as_array()
@@ -530,7 +525,7 @@ impl CodexConverter {
                 let context_used = t["last"]["totalTokens"].as_u64();
                 let window = t["modelContextWindow"].as_u64();
                 let mut out = vec![EventBody::UsageUpdated {
-                    usage: usage(&t["total"], window, context_used),
+                    usage: usage(&t["total"]),
                     // 用的是站主的订阅，没有按次的美元。
                     cost: Cost::unknown(),
                     scope: UsageScope::Cumulative,

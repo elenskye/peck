@@ -594,7 +594,7 @@ mod tests {
         let hub = McpHub::start().await.unwrap();
         let seen: Arc<Mutex<Vec<AgentEvent>>> = Arc::default();
         let s2 = seen.clone();
-        let sink = EventSink::new("r", None, "grok", None, move |e: &AgentEvent| s2.lock().unwrap().push(e.clone()));
+        let sink = EventSink::new("r", "grok", None, move |e: &AgentEvent| s2.lock().unwrap().push(e.clone()));
         let mcp = hub.register(sink);
         assert!(mcp.url.starts_with("http://127.0.0.1:"));
 
@@ -661,7 +661,7 @@ mod tests {
         let hub = McpHub::start().await.unwrap();
         let seen: Arc<Mutex<Vec<AgentEvent>>> = Arc::default();
         let s2 = seen.clone();
-        let sink = EventSink::new("run-mcp-x", None, "codex", None, move |e: &AgentEvent| s2.lock().unwrap().push(e.clone()));
+        let sink = EventSink::new("run-mcp-x", "codex", None, move |e: &AgentEvent| s2.lock().unwrap().push(e.clone()));
         let mcp = hub.register_offer(sink, Offer { extras: Some(Arc::new(x::extras(&w, "run-mcp-x"))), ..Default::default() });
         let (_, tools) = post(&mcp.url, &mcp.token, json!({"jsonrpc": "2.0", "id": 1, "method": "tools/list"})).await;
         let names: Vec<&str> = tools["result"]["tools"].as_array().unwrap().iter().filter_map(|t| t["name"].as_str()).collect();
@@ -696,7 +696,7 @@ mod tests {
             assert_eq!(w.p.read("a.txt"), text);
         }
         // 只读的那一段（PLAN）：不回退。
-        let sink = EventSink::new("run-mcp-y", None, "codex", None, |_: &AgentEvent| {});
+        let sink = EventSink::new("run-mcp-y", "codex", None, |_: &AgentEvent| {});
         let ro = hub.register_offer(sink, Offer { extras: Some(Arc::new(x::extras(&w, "run-mcp-y"))), read_only: true, ..Default::default() });
         let (_, r) = post(&ro.url, &ro.token, call(6, "restore_snapshot", json!({"action": "restore", "task": 940_001, "to": "after"}))).await;
         assert!(r["result"]["isError"] == true && r["result"]["content"][0]["text"].as_str().unwrap().contains("PLAN"));
@@ -710,7 +710,7 @@ mod tests {
         std::fs::create_dir_all(&root).unwrap();
         let seen: Arc<Mutex<Vec<AgentEvent>>> = Arc::default();
         let s2 = seen.clone();
-        let sink = EventSink::new("run-mcp-skill", None, "codex", None, move |e: &AgentEvent| s2.lock().unwrap().push(e.clone()));
+        let sink = EventSink::new("run-mcp-skill", "codex", None, move |e: &AgentEvent| s2.lock().unwrap().push(e.clone()));
         // Codex 这类有自己问站主通道的：只给 create_skill。
         let mcp = hub.register_offer(sink, Offer { skill_root: Some(root.clone()), ..Default::default() });
         let (_, init) = post(&mcp.url, &mcp.token, json!({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {}})).await;
@@ -756,7 +756,7 @@ mod tests {
         let hub = McpHub::start().await.unwrap();
         let seen: Arc<Mutex<Vec<AgentEvent>>> = Arc::default();
         let s2 = seen.clone();
-        let sink = EventSink::new("run-mcp-git", None, "codex", None, move |e: &AgentEvent| s2.lock().unwrap().push(e.clone()));
+        let sink = EventSink::new("run-mcp-git", "codex", None, move |e: &AgentEvent| s2.lock().unwrap().push(e.clone()));
         let call = |id: u64, args: Value| json!({"jsonrpc": "2.0", "id": id, "method": "tools/call", "params": {"name": "git_commit", "arguments": args}});
 
         // AUTO：列得出来，直接提交，只提交点名的文件。
@@ -824,7 +824,7 @@ mod tests {
         let root = std::env::temp_dir().join(format!("peck-mcp-off-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(&root).unwrap();
         let hub = McpHub::start().await.unwrap();
-        let sink = EventSink::new("run-mcp-off", None, "codex", None, |_| {});
+        let sink = EventSink::new("run-mcp-off", "codex", None, |_| {});
         // 项目设置里关了「定时任务」和「写 Skill」两个自带插件。
         let off = crate::plugins::tools_off(&["peck-schedules".into(), "peck-skills".into()]);
         let offer = Offer { skill_root: Some(root.clone()), extras: Some(Arc::new(x::extras(&w, "run-mcp-off"))), off, ..Default::default() };

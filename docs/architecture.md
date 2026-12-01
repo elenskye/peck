@@ -110,7 +110,7 @@ Key 从钥匙串取。Gateway 自己不重发，只在错误上标能不能重�
 
 ### CLI 四家（`engines/` + `convert/`）
 
-每家用它官方的原生接口（Grok 官方给的就是 ACP）。一次 `run` 第一条 `session.started`，最后一条总是 `turn.completed`（中途退出也补）。录夹具时的版本在 `catalog.rs` 的 `TESTED_VERSIONS`。
+每家用它官方的原生接口（Grok 官方给的就是 ACP）。一次 `run` 第一条 `session.started`，最后一条总是 `turn.completed`（中途退出也补）。录夹具时的版本写在 `convert/mod.rs` 的 `fixtures` 模块注释里。
 
 | CLI | 接口 | PLAN / EDIT / AUTO | 审批、ASK、追加、打断 | 用量和额度 | 压缩和上下文用量 |
 |---|---|---|---|---|---|

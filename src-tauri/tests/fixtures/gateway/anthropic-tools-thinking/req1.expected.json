@@ -30,8 +30,6 @@
     "usage": {
       "cacheRead": 0,
       "cacheWrite": 0,
-      "contextUsed": null,
-      "contextWindow": null,
       "input": 506,
       "output": 51,
       "reasoning": 0

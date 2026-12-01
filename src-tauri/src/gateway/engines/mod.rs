@@ -489,7 +489,7 @@ pub(crate) mod testing {
         // 真跑时 `PECK_LIVE_APPEND=<一句话>`：第一步工具调用开始时追加这一句（验中途插话，v1.1.9）。
         let append = std::env::var("PECK_LIVE_APPEND").ok().filter(|t| !t.trim().is_empty());
         let appended = std::sync::atomic::AtomicBool::new(false);
-        let sink = EventSink::new("test-run", None, engine, None, move |e: &AgentEvent| {
+        let sink = EventSink::new("test-run", engine, None, move |e: &AgentEvent| {
             if let Some(path) = &log {
                 use std::io::Write;
                 if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(path) {

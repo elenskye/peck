@@ -9,7 +9,7 @@
 
 use super::context::ProjectLayer;
 use super::r#loop::{Budget, ContextConfig, LoopConfig, PeckBackend, SpendProbe, DEFAULT_MAX_ROUNDS, DEFAULT_ONESHOT_ROUNDS};
-use crate::events::{ChangeSetSummary, RunStatus, StepStatus};
+use crate::events::{ChangeSetSummary, RunStatus};
 use crate::gateway::event::{AgentEvent, EventBody, PermissionLevel, TurnEndReason};
 use crate::gateway::log::EventSink;
 use crate::gateway::{catalog, engines, providers, runner, AgentBackend, AgentTask, Control, Message, ModelProvider};
@@ -474,7 +474,6 @@ pub(crate) fn start_peck_run(
         level,
         worktree,
         agent_id: "peck",
-        label: &label,
     })?;
     let (run_id, workspace, workspace_id, cwd) = (claimed.run_id.clone(), claimed.workspace.clone(), claimed.workspace_id.clone(), claimed.cwd.clone());
     let (settings, folders) = (claimed.settings.clone(), claimed.folders.clone());
@@ -582,7 +581,7 @@ pub(crate) fn start_peck_run(
     tokio::spawn(async move {
         let ending = Arc::new(Mutex::new(Ending::default()));
         let seen = ending.clone();
-        let sink = EventSink::new(id.clone(), Some(claimed.step_id.clone()), "peck", Some(store.clone()), move |e: &AgentEvent| {
+        let sink = EventSink::new(id.clone(), "peck", Some(store.clone()), move |e: &AgentEvent| {
             if let Ok(mut end) = seen.lock() {
                 match &e.body {
                     EventBody::MessageCompleted { text, .. } => end.text = text.clone(),
@@ -599,7 +598,7 @@ pub(crate) fn start_peck_run(
         for text in mcp_notes {
             sink.emit(EventBody::Notice { level: crate::gateway::event::NoticeLevel::Warn, text });
         }
-        let life = crate::run::Lifecycle::begin(&store, &active_runs, &claimed, "peck", &label, level, worktree);
+        let life = crate::run::Lifecycle::begin(&store, &active_runs, &claimed, level, worktree);
         // 停止：`run_cancel` 改成发打断。
         let interrupt = control_tx.clone();
         let watcher = crate::run::watch_cancel(claimed.cancel_rx.clone(), move || {
@@ -632,10 +631,9 @@ pub(crate) fn start_peck_run(
         }
 
         let (end_text, end_error) = ending.lock().map(|e| (e.text.clone(), e.error.clone())).unwrap_or_default();
-        let (step_status, run_status, summary) = match &outcome {
+        let (run_status, summary) = match &outcome {
             Ok(o) => match o.reason {
                 TurnEndReason::Done => (
-                    StepStatus::Succeeded,
                     RunStatus::Succeeded,
                     if compacting {
                         "上下文压缩好了：前面的对话换成了一份交接摘要。".into()
@@ -645,12 +643,12 @@ pub(crate) fn start_peck_run(
                         end_text
                     },
                 ),
-                TurnEndReason::Interrupted => (StepStatus::Cancelled, RunStatus::Cancelled, "已停止。".into()),
-                TurnEndReason::Limit => (StepStatus::Failed, RunStatus::Failed, end_error.unwrap_or_else(|| "到了上限，先停下。".into())),
-                TurnEndReason::Refused => (StepStatus::Failed, RunStatus::Failed, "模型拒绝了这个请求。".into()),
-                TurnEndReason::Error => (StepStatus::Failed, RunStatus::Failed, format!("没做完：{}", end_error.unwrap_or_else(|| "出错了。".into()))),
+                TurnEndReason::Interrupted => (RunStatus::Cancelled, "已停止。".into()),
+                TurnEndReason::Limit => (RunStatus::Failed, end_error.unwrap_or_else(|| "到了上限，先停下。".into())),
+                TurnEndReason::Refused => (RunStatus::Failed, "模型拒绝了这个请求。".into()),
+                TurnEndReason::Error => (RunStatus::Failed, format!("没做完：{}", end_error.unwrap_or_else(|| "出错了。".into()))),
             },
-            Err(e) => (StepStatus::Failed, RunStatus::Failed, format!("没做完：{}", e.message)),
+            Err(e) => (RunStatus::Failed, format!("没做完：{}", e.message)),
         };
         let (rounds, changeset) = life.snapshot_after(&cwd);
         // 收尾 Hook（v1.1.0）：做完了、这一轮改到的仓库还有没提交的，用模型收尾时答的提交说明各提交一笔。
@@ -658,7 +656,7 @@ pub(crate) fn start_peck_run(
         for body in super::hooks::finish(stop_hook.as_ref(), rounds, level, run_status == RunStatus::Succeeded, worktree, |_| async move { answered.and_then(|a| a.take()) }).await {
             sink.emit(body);
         }
-        life.finish(step_status, run_status, summary, changeset);
+        life.finish(run_status, summary, changeset);
     });
     Ok(run_id)
 }
@@ -749,7 +747,7 @@ pub(crate) fn start_oneshot(
     let (control_tx, control_rx) = mpsc::unbounded_channel();
     runner::register_control(&id, control_tx);
     tokio::spawn(async move {
-        let sink = EventSink::new(id.clone(), None, engine, Some(store), out);
+        let sink = EventSink::new(id.clone(), engine, Some(store), out);
         let task = AgentTask {
             run_id: id.clone(),
             prompt,
@@ -986,7 +984,6 @@ pub fn harness_allow_remove(workspace_id: String, rule: String, state: tauri::St
 
 #[cfg(test)]
 mod tests {
-    use crate::flow::DispatchPlan;
 
     #[test]
     fn max_rounds_follow_the_setting_within_bounds() {
@@ -1069,11 +1066,11 @@ mod tests {
             model: None,
         };
         let store = Arc::new(Mutex::new(store));
-        let peck = EventSink::new("r1", None, "peck", Some(store.clone()), |_| {});
+        let peck = EventSink::new("r1", "peck", Some(store.clone()), |_| {});
         peck.emit(usage(Some(0.25)));
         peck.emit(usage(None));
         peck.emit(usage(Some(0.5)));
-        EventSink::new("r2", None, "claude-code", Some(store.clone()), |_| {}).emit(usage(Some(9.0)));
+        EventSink::new("r2", "claude-code", Some(store.clone()), |_| {}).emit(usage(Some(9.0)));
         let s = store.lock().unwrap();
         assert!((s.harness_spend_since(0).unwrap() - 0.75).abs() < 1e-9);
         assert_eq!(s.harness_spend_since(now_ms() + 1000).unwrap(), 0.0);
@@ -1141,8 +1138,7 @@ mod tests {
         let session = store.create_session(&ws.id, None).unwrap();
         // 快照登记表是整个进程共用的，别的测试会用 run-105：先占一个大号。
         let mut store = store;
-        let filler = DispatchPlan { steps: vec![] };
-        store.create_run(&session.id, "占号", 930_001, &filler).unwrap();
+        store.create_run(&session.id, "占号", 930_001).unwrap();
         let store = Arc::new(Mutex::new(store));
         let active: crate::run::ActiveRuns = Arc::default();
         let lib_file = lib.canonicalize().unwrap().join("made.txt");
@@ -1236,7 +1232,7 @@ mod tests {
         store.save_workspace(&ws).unwrap();
         let session = store.create_session(&ws.id, None).unwrap();
         let mut store = store;
-        store.create_run(&session.id, "占号", 930_101, &DispatchPlan { steps: vec![] }).unwrap();
+        store.create_run(&session.id, "占号", 930_101).unwrap();
         let store = Arc::new(Mutex::new(store));
         let active: crate::run::ActiveRuns = Arc::default();
         let turn = |text: Option<&str>, tools: Vec<(String, serde_json::Value)>| crate::gateway::mock::ScriptTurn { reasoning: None, text: text.map(str::to_string), tool_calls: tools, usage: TokenUsage { input: Some(100), output: Some(10), cache_read: Some(0), cache_write: Some(0), ..Default::default() } };
@@ -1312,8 +1308,7 @@ mod tests {
         let session = store.create_session(&ws.id, None).unwrap();
         // 快照登记表是整个进程共用的，别的测试会用 run-105：先占一个大号。
         let mut store = store;
-        let filler = DispatchPlan { steps: vec![] };
-        store.create_run(&session.id, "占号", 940_001, &filler).unwrap();
+        store.create_run(&session.id, "占号", 940_001).unwrap();
         let store = Arc::new(Mutex::new(store));
         let active: crate::run::ActiveRuns = Arc::default();
         let model = Arc::new(ScriptedModel::new(
@@ -1386,8 +1381,7 @@ mod tests {
         let (root, store, ws) = temp_store();
         let session = store.create_session(&ws.id, None).unwrap();
         let mut store = store;
-        let filler = DispatchPlan { steps: vec![] };
-        store.create_run(&session.id, "占号", 920_001, &filler).unwrap();
+        store.create_run(&session.id, "占号", 920_001).unwrap();
         let store = Arc::new(Mutex::new(store));
         let active: crate::run::ActiveRuns = Arc::default();
         let make = |prompt: &str| PeckRun {

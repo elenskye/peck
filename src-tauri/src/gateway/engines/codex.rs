@@ -35,7 +35,7 @@ impl AgentBackend for CodexBackend {
     }
 
     fn caps(&self) -> AgentCaps {
-        AgentCaps::codex()
+        AgentCaps::for_engine("codex")
     }
 
     fn run(

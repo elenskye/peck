@@ -3,8 +3,7 @@ use serde::{Deserialize, Serialize};
 use std::path::Path;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use crate::events::{FileChangeItem, RunEvent, RunStatus, StepDescriptor, StepStatus};
-use crate::flow::DispatchPlan;
+use crate::events::{ChangeSetSummary, FileChangeItem, RunStatus};
 use crate::snapshot::{saved_snapshot, RunSnapshotRecord};
 use crate::workspace::Workspace;
 
@@ -40,7 +39,6 @@ pub struct RunRecord {
     pub status: RunStatus,
     pub started_at: i64,
     pub finished_at: Option<i64>,
-    pub steps: Vec<StepDescriptor>,
     pub files: Vec<FileChangeItem>,
     pub summary: Option<String>,
     /// 谁来干：`api:<供应商>/<模型>`（PLOOP 的主角色）、`cli:<引擎>`。
@@ -328,13 +326,7 @@ impl Store {
         )?)
     }
 
-    pub fn create_run(
-        &mut self,
-        session_id: &str,
-        prompt: &str,
-        number: u64,
-        plan: &DispatchPlan,
-    ) -> StoreResult<RunRecord> {
+    pub fn create_run(&mut self, session_id: &str, prompt: &str, number: u64) -> StoreResult<RunRecord> {
         let record = RunRecord {
             id: format!("run-{number}"),
             number,
@@ -343,11 +335,6 @@ impl Store {
             status: RunStatus::Running,
             started_at: now_ms(),
             finished_at: None,
-            steps: plan
-                .steps
-                .iter()
-                .map(|s| s.to_descriptor(StepStatus::Pending))
-                .collect(),
             files: vec![],
             summary: None,
             who: None,
@@ -355,30 +342,11 @@ impl Store {
             undone_at: None,
             worktree: None,
         };
-        let mut stored = record.clone();
-        stored.steps.clear();
         let tx = self.conn.transaction()?;
         tx.execute(
-            "INSERT INTO runs(id, number, session_id, record, plan) VALUES(?1, ?2, ?3, ?4, ?5)",
-            params![
-                record.id,
-                number,
-                session_id,
-                serde_json::to_string(&stored)?,
-                serde_json::to_string(plan)?
-            ],
+            "INSERT INTO runs(id, number, session_id, record) VALUES(?1, ?2, ?3, ?4)",
+            params![record.id, number, session_id, serde_json::to_string(&record)?],
         )?;
-        for step in &record.steps {
-            tx.execute(
-                "INSERT INTO steps VALUES(?1, ?2, ?3, ?4)",
-                params![
-                    step.id,
-                    record.id,
-                    step.step_index,
-                    serde_json::to_string(step)?
-                ],
-            )?;
-        }
         tx.execute(
             "UPDATE sessions SET updated_at=?1 WHERE id=?2",
             params![record.started_at, session_id],
@@ -393,18 +361,7 @@ impl Store {
                 .query_row("SELECT record FROM runs WHERE id=?1", [run_id], |row| {
                     row.get(0)
                 })?;
-        let mut record: RunRecord = serde_json::from_str(&raw)?;
-        let mut stmt = self
-            .conn
-            .prepare("SELECT data FROM steps WHERE run_id=?1 ORDER BY step_index")?;
-        let rows = stmt
-            .query_map([run_id], |row| row.get::<_, String>(0))?
-            .collect::<Result<Vec<_>, _>>()?;
-        record.steps = rows
-            .into_iter()
-            .map(|raw| serde_json::from_str(&raw))
-            .collect::<Result<_, _>>()?;
-        Ok(record)
+        Ok(serde_json::from_str(&raw)?)
     }
 
     pub fn runs(&self, session_id: &str) -> StoreResult<Vec<RunRecord>> {
@@ -429,22 +386,14 @@ impl Store {
     }
 
     pub fn save_run(&mut self, record: &RunRecord) -> StoreResult<()> {
-        let mut stored = record.clone();
-        stored.steps.clear();
         let snapshot = saved_snapshot(&record.id)
             .map(|s| serde_json::to_string(&s))
             .transpose()?;
         let tx = self.conn.transaction()?;
         tx.execute(
             "UPDATE runs SET record=?1, snapshot=COALESCE(?2, snapshot) WHERE id=?3",
-            params![serde_json::to_string(&stored)?, snapshot, record.id],
+            params![serde_json::to_string(record)?, snapshot, record.id],
         )?;
-        for step in &record.steps {
-            tx.execute(
-                "INSERT INTO steps(id,run_id,step_index,data) VALUES(?1,?2,?3,?4) ON CONFLICT(id) DO UPDATE SET data=excluded.data",
-                params![step.id, record.id, step.step_index, serde_json::to_string(step)?],
-            )?;
-        }
         tx.execute(
             "UPDATE sessions SET updated_at=?1 WHERE id=?2",
             params![now_ms(), record.session_id],
@@ -453,68 +402,18 @@ impl Store {
         Ok(())
     }
 
-    pub fn record_event(&mut self, event: &RunEvent) -> StoreResult<()> {
-        let run_id = match event {
-            RunEvent::RunStarted { run_id, .. }
-            | RunEvent::StepStarted { run_id, .. }
-            | RunEvent::StepFinished { run_id, .. }
-            | RunEvent::RunFinished { run_id, .. } => run_id,
-        };
+    /// 任务收尾：状态、结果那句话，并上这一轮改了的文件。
+    pub fn finish_run(&mut self, run_id: &str, status: RunStatus, summary: String, changeset: &ChangeSetSummary) -> StoreResult<()> {
         let mut run = self.run(run_id)?;
-        let now = now_ms();
-        match event {
-            RunEvent::RunStarted { steps, .. } => {
-                run.steps = steps.clone();
-                run.status = RunStatus::Running;
-            }
-            RunEvent::StepStarted { step_id, .. } => {
-                run.status = RunStatus::Running;
-                run.finished_at = None;
-                run.summary = None;
-                if let Some(step) = run.steps.iter_mut().find(|s| s.id == *step_id) {
-                    step.status = StepStatus::Running;
-                    step.started_at = Some(now);
-                    step.finished_at = None;
-                    step.exit_code = None;
-                }
-            }
-            RunEvent::StepFinished {
-                step_id,
-                status,
-                exit_code,
-                duration_ms,
-                changeset,
-                ..
-            } => {
-                if let Some(step) = run.steps.iter_mut().find(|s| s.id == *step_id) {
-                    step.status = *status;
-                    step.exit_code = *exit_code;
-                    step.duration_ms = Some(*duration_ms);
-                    step.finished_at = Some(now);
-                }
-                for file in &changeset.files {
-                    if let Some(existing) = run.files.iter_mut().find(|f| f.path == file.path) {
-                        *existing = file.clone();
-                    } else {
-                        run.files.push(file.clone());
-                    }
-                }
-            }
-            RunEvent::RunFinished {
-                status, summary, ..
-            } => {
-                run.status = *status;
-                run.summary = Some(summary.clone());
-                run.finished_at = Some(now);
-                if *status == RunStatus::Cancelled {
-                    for step in &mut run.steps {
-                        if matches!(step.status, StepStatus::Running | StepStatus::Pending) {
-                            step.status = StepStatus::Cancelled;
-                        }
-                    }
-                }
+        for file in &changeset.files {
+            match run.files.iter_mut().find(|f| f.path == file.path) {
+                Some(existing) => *existing = file.clone(),
+                None => run.files.push(file.clone()),
             }
         }
+        run.status = status;
+        run.summary = Some(summary);
+        run.finished_at = Some(now_ms());
         self.save_run(&run)
     }
 
@@ -533,12 +432,6 @@ impl Store {
                 run.status = RunStatus::Failed;
                 run.finished_at = Some(now_ms());
                 run.summary = Some("上次退出时任务被打断了。".into());
-                for step in &mut run.steps {
-                    if step.status == StepStatus::Running {
-                        step.status = StepStatus::Failed;
-                        step.finished_at = run.finished_at;
-                    }
-                }
                 self.save_run(&run)?;
             }
         }
@@ -549,23 +442,8 @@ impl Store {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::events::{ChangeSetSummary, EventSink};
-    use crate::flow::ResolvedStepPlan;
     use crate::snapshot::{get_diff_for_run, record_run_base, record_run_finish, restore_snapshot, ShadowRepo};
     use crate::workspace::open_workspace;
-    use std::sync::{Arc, Mutex};
-
-    fn plan_for(run: &str) -> DispatchPlan {
-        DispatchPlan {
-            steps: vec![ResolvedStepPlan {
-                id: format!("{run}-step-1"),
-                step_index: 0,
-                agent_id: "peck".into(),
-                agent_name: "Peck".into(),
-                title: "Peck".into(),
-            }],
-        }
-    }
 
     #[test]
     fn history_survives_reopen_with_original_diff_and_interrupted_run_recovery() {
@@ -578,30 +456,20 @@ mod tests {
         let ws = open_workspace(workspace.to_str().unwrap()).unwrap();
         db.save_workspace(&ws).unwrap();
         let session = db.create_session(&ws.id, Some("History test".into())).unwrap();
-        db.create_run(&session.id, "build", 700105, &plan_for("run-700105")).unwrap();
-        let shared = Arc::new(Mutex::new(db));
-        let sink = EventSink::new(shared.clone());
-        // 一个做完的任务：快照、改文件、收尾，都经任务事件存进记录。
+        db.create_run(&session.id, "build", 700105).unwrap();
+        // 一个做完的任务：快照、改文件、收尾。
         let repo = ShadowRepo::open_or_init(&workspace).unwrap();
         let before = repo.create_snapshot("run-700105-base").unwrap();
         record_run_base("run-700105", &repo, before.clone());
-        sink.emit(RunEvent::StepStarted { run_id: "run-700105".into(), step_id: "run-700105-step-1".into(), step_index: 0, agent_id: "peck".into() });
         std::fs::write(workspace.join("a.txt"), "after\n").unwrap();
-        let after = repo.create_snapshot("run-700105-step-1-after").unwrap();
+        let after = repo.create_snapshot("run-700105-after").unwrap();
         record_run_finish("run-700105", after.clone());
         let changeset = repo.diff_changeset(&before, &after).unwrap();
         assert_eq!(changeset.files.len(), 1);
-        sink.emit(RunEvent::StepFinished { run_id: "run-700105".into(), step_id: "run-700105-step-1".into(), status: StepStatus::Succeeded, exit_code: None, duration_ms: 5, changeset });
-        sink.emit(RunEvent::RunFinished { run_id: "run-700105".into(), status: RunStatus::Succeeded, summary: "做完了。".into() });
+        db.finish_run("run-700105", RunStatus::Succeeded, "做完了。".into(), &changeset).unwrap();
         // 一个跑到一半 App 退出的任务。
-        shared.lock().unwrap().create_run(&session.id, "interrupted", 700106, &plan_for("run-700106")).unwrap();
-        shared
-            .lock()
-            .unwrap()
-            .record_event(&RunEvent::StepStarted { run_id: "run-700106".into(), step_id: "run-700106-step-1".into(), step_index: 0, agent_id: "peck".into() })
-            .unwrap();
-        drop(sink);
-        drop(shared);
+        db.create_run(&session.id, "interrupted", 700106).unwrap();
+        drop(db);
         std::fs::write(workspace.join("a.txt"), "changed later\n").unwrap();
         let mut reopened = Store::open(&path).unwrap();
         reopened.recover_interrupted_runs().unwrap();
@@ -611,7 +479,6 @@ mod tests {
         assert_eq!(loaded[0].status, RunStatus::Succeeded);
         assert_eq!(loaded[0].files.len(), 1);
         assert_eq!(loaded[1].status, RunStatus::Failed);
-        assert_eq!(loaded[1].steps[0].status, StepStatus::Failed);
         assert_eq!(reopened.next_run_number().unwrap(), 700107);
         // 历史 Diff 是当时的样子，不是后来改的。
         let mut snapshot = reopened.snapshot("run-700105").unwrap().unwrap();
@@ -620,7 +487,6 @@ mod tests {
         restore_snapshot(snapshot);
         let diff = get_diff_for_run(&restored_id, "a.txt").unwrap();
         assert!(diff.contains("+after"), "{diff}");
-        let _ = ChangeSetSummary::default();
         drop(reopened);
         std::fs::remove_dir_all(root).unwrap();
     }

@@ -23,24 +23,11 @@
       "cacheWrite": 10.0
     },
     "caps": {
-      "streaming": true,
-      "reasoningReplay": true,
-      "tools": "peck",
-      "approvals": "live",
-      "askUser": true,
       "steer": true,
-      "interrupt": true,
-      "resume": true,
-      "mcpInject": false,
-      "usage": "per_turn",
-      "cost": "priced",
-      "quota": false,
-      "switchModel": true,
-      "needsTty": false
+      "resume": true
     },
     "version": null,
     "account": null,
-    "testedVersion": null,
     "location": null
   },
   {
@@ -67,24 +54,11 @@
       "cacheWrite": 5.0
     },
     "caps": {
-      "streaming": true,
-      "reasoningReplay": true,
-      "tools": "peck",
-      "approvals": "live",
-      "askUser": true,
       "steer": true,
-      "interrupt": true,
-      "resume": true,
-      "mcpInject": false,
-      "usage": "per_turn",
-      "cost": "priced",
-      "quota": false,
-      "switchModel": true,
-      "needsTty": false
+      "resume": true
     },
     "version": null,
     "account": null,
-    "testedVersion": null,
     "location": null
   },
   {
@@ -111,24 +85,11 @@
       "cacheWrite": 2.5
     },
     "caps": {
-      "streaming": true,
-      "reasoningReplay": true,
-      "tools": "peck",
-      "approvals": "live",
-      "askUser": true,
       "steer": true,
-      "interrupt": true,
-      "resume": true,
-      "mcpInject": false,
-      "usage": "per_turn",
-      "cost": "priced",
-      "quota": false,
-      "switchModel": true,
-      "needsTty": false
+      "resume": true
     },
     "version": null,
     "account": null,
-    "testedVersion": null,
     "location": null
   },
   {
@@ -164,24 +125,11 @@
       ]
     },
     "caps": {
-      "streaming": true,
-      "reasoningReplay": true,
-      "tools": "peck",
-      "approvals": "live",
-      "askUser": true,
       "steer": true,
-      "interrupt": true,
-      "resume": true,
-      "mcpInject": false,
-      "usage": "per_turn",
-      "cost": "priced",
-      "quota": false,
-      "switchModel": true,
-      "needsTty": false
+      "resume": true
     },
     "version": null,
     "account": null,
-    "testedVersion": null,
     "location": null
   },
   {
@@ -217,24 +165,11 @@
       ]
     },
     "caps": {
-      "streaming": true,
-      "reasoningReplay": true,
-      "tools": "peck",
-      "approvals": "live",
-      "askUser": true,
       "steer": true,
-      "interrupt": true,
-      "resume": true,
-      "mcpInject": false,
-      "usage": "per_turn",
-      "cost": "priced",
-      "quota": false,
-      "switchModel": true,
-      "needsTty": false
+      "resume": true
     },
     "version": null,
     "account": null,
-    "testedVersion": null,
     "location": null
   },
   {
@@ -270,24 +205,11 @@
       ]
     },
     "caps": {
-      "streaming": true,
-      "reasoningReplay": true,
-      "tools": "peck",
-      "approvals": "live",
-      "askUser": true,
       "steer": true,
-      "interrupt": true,
-      "resume": true,
-      "mcpInject": false,
-      "usage": "per_turn",
-      "cost": "priced",
-      "quota": false,
-      "switchModel": true,
-      "needsTty": false
+      "resume": true
     },
     "version": null,
     "account": null,
-    "testedVersion": null,
     "location": null
   },
   {
@@ -323,24 +245,11 @@
       ]
     },
     "caps": {
-      "streaming": true,
-      "reasoningReplay": true,
-      "tools": "peck",
-      "approvals": "live",
-      "askUser": true,
       "steer": true,
-      "interrupt": true,
-      "resume": true,
-      "mcpInject": false,
-      "usage": "per_turn",
-      "cost": "priced",
-      "quota": false,
-      "switchModel": true,
-      "needsTty": false
+      "resume": true
     },
     "version": null,
     "account": null,
-    "testedVersion": null,
     "location": null
   },
   {
@@ -376,24 +285,11 @@
       ]
     },
     "caps": {
-      "streaming": true,
-      "reasoningReplay": true,
-      "tools": "peck",
-      "approvals": "live",
-      "askUser": true,
       "steer": true,
-      "interrupt": true,
-      "resume": true,
-      "mcpInject": false,
-      "usage": "per_turn",
-      "cost": "priced",
-      "quota": false,
-      "switchModel": true,
-      "needsTty": false
+      "resume": true
     },
     "version": null,
     "account": null,
-    "testedVersion": null,
     "location": null
   },
   {
@@ -419,24 +315,11 @@
     },
     "currency": "CNY",
     "caps": {
-      "streaming": true,
-      "reasoningReplay": true,
-      "tools": "peck",
-      "approvals": "live",
-      "askUser": true,
       "steer": true,
-      "interrupt": true,
-      "resume": true,
-      "mcpInject": false,
-      "usage": "per_turn",
-      "cost": "priced",
-      "quota": false,
-      "switchModel": true,
-      "needsTty": false
+      "resume": true
     },
     "version": null,
     "account": null,
-    "testedVersion": null,
     "location": null
   },
   {
@@ -462,24 +345,11 @@
     },
     "currency": "CNY",
     "caps": {
-      "streaming": true,
-      "reasoningReplay": true,
-      "tools": "peck",
-      "approvals": "live",
-      "askUser": true,
       "steer": true,
-      "interrupt": true,
-      "resume": true,
-      "mcpInject": false,
-      "usage": "per_turn",
-      "cost": "priced",
-      "quota": false,
-      "switchModel": true,
-      "needsTty": false
+      "resume": true
     },
     "version": null,
     "account": null,
-    "testedVersion": null,
     "location": null
   },
   {
@@ -505,24 +375,11 @@
     },
     "currency": "CNY",
     "caps": {
-      "streaming": true,
-      "reasoningReplay": true,
-      "tools": "peck",
-      "approvals": "live",
-      "askUser": true,
       "steer": true,
-      "interrupt": true,
-      "resume": true,
-      "mcpInject": false,
-      "usage": "per_turn",
-      "cost": "priced",
-      "quota": false,
-      "switchModel": true,
-      "needsTty": false
+      "resume": true
     },
     "version": null,
     "account": null,
-    "testedVersion": null,
     "location": null
   },
   {
@@ -548,24 +405,11 @@
     },
     "currency": "CNY",
     "caps": {
-      "streaming": true,
-      "reasoningReplay": true,
-      "tools": "peck",
-      "approvals": "live",
-      "askUser": true,
       "steer": true,
-      "interrupt": true,
-      "resume": true,
-      "mcpInject": false,
-      "usage": "per_turn",
-      "cost": "priced",
-      "quota": false,
-      "switchModel": true,
-      "needsTty": false
+      "resume": true
     },
     "version": null,
     "account": null,
-    "testedVersion": null,
     "location": null
   },
   {
@@ -591,24 +435,11 @@
     },
     "currency": "CNY",
     "caps": {
-      "streaming": true,
-      "reasoningReplay": true,
-      "tools": "peck",
-      "approvals": "live",
-      "askUser": true,
       "steer": true,
-      "interrupt": true,
-      "resume": true,
-      "mcpInject": false,
-      "usage": "per_turn",
-      "cost": "priced",
-      "quota": false,
-      "switchModel": true,
-      "needsTty": false
+      "resume": true
     },
     "version": null,
     "account": null,
-    "testedVersion": null,
     "location": null
   },
   {
@@ -639,24 +470,11 @@
     },
     "currency": "CNY",
     "caps": {
-      "streaming": true,
-      "reasoningReplay": true,
-      "tools": "peck",
-      "approvals": "live",
-      "askUser": true,
       "steer": true,
-      "interrupt": true,
-      "resume": true,
-      "mcpInject": false,
-      "usage": "per_turn",
-      "cost": "priced",
-      "quota": false,
-      "switchModel": true,
-      "needsTty": false
+      "resume": true
     },
     "version": null,
     "account": null,
-    "testedVersion": null,
     "location": null
   },
   {
@@ -681,24 +499,11 @@
       "cacheWrite": null
     },
     "caps": {
-      "streaming": true,
-      "reasoningReplay": true,
-      "tools": "peck",
-      "approvals": "live",
-      "askUser": true,
       "steer": true,
-      "interrupt": true,
-      "resume": true,
-      "mcpInject": false,
-      "usage": "per_turn",
-      "cost": "priced",
-      "quota": false,
-      "switchModel": true,
-      "needsTty": false
+      "resume": true
     },
     "version": null,
     "account": null,
-    "testedVersion": null,
     "location": null
   },
   {
@@ -723,24 +528,11 @@
       "cacheWrite": null
     },
     "caps": {
-      "streaming": true,
-      "reasoningReplay": true,
-      "tools": "peck",
-      "approvals": "live",
-      "askUser": true,
       "steer": true,
-      "interrupt": true,
-      "resume": true,
-      "mcpInject": false,
-      "usage": "per_turn",
-      "cost": "priced",
-      "quota": false,
-      "switchModel": true,
-      "needsTty": false
+      "resume": true
     },
     "version": null,
     "account": null,
-    "testedVersion": null,
     "location": null
   },
   {
@@ -765,24 +557,11 @@
       "cacheWrite": null
     },
     "caps": {
-      "streaming": true,
-      "reasoningReplay": true,
-      "tools": "peck",
-      "approvals": "live",
-      "askUser": true,
       "steer": true,
-      "interrupt": true,
-      "resume": true,
-      "mcpInject": false,
-      "usage": "per_turn",
-      "cost": "priced",
-      "quota": false,
-      "switchModel": true,
-      "needsTty": false
+      "resume": true
     },
     "version": null,
     "account": null,
-    "testedVersion": null,
     "location": null
   },
   {
@@ -808,24 +587,11 @@
       "cacheWrite": null
     },
     "caps": {
-      "streaming": true,
-      "reasoningReplay": true,
-      "tools": "peck",
-      "approvals": "live",
-      "askUser": true,
       "steer": true,
-      "interrupt": true,
-      "resume": true,
-      "mcpInject": false,
-      "usage": "per_turn",
-      "cost": "priced",
-      "quota": false,
-      "switchModel": true,
-      "needsTty": false
+      "resume": true
     },
     "version": null,
     "account": null,
-    "testedVersion": null,
     "location": null
   },
   {
@@ -852,24 +618,11 @@
       "cacheWrite": 5.0
     },
     "caps": {
-      "streaming": true,
-      "reasoningReplay": true,
-      "tools": "peck",
-      "approvals": "live",
-      "askUser": true,
       "steer": true,
-      "interrupt": true,
-      "resume": true,
-      "mcpInject": false,
-      "usage": "per_turn",
-      "cost": "priced",
-      "quota": false,
-      "switchModel": true,
-      "needsTty": false
+      "resume": true
     },
     "version": null,
     "account": null,
-    "testedVersion": null,
     "location": null
   },
   {
@@ -896,24 +649,11 @@
       "cacheWrite": 2.5
     },
     "caps": {
-      "streaming": true,
-      "reasoningReplay": true,
-      "tools": "peck",
-      "approvals": "live",
-      "askUser": true,
       "steer": true,
-      "interrupt": true,
-      "resume": true,
-      "mcpInject": false,
-      "usage": "per_turn",
-      "cost": "priced",
-      "quota": false,
-      "switchModel": true,
-      "needsTty": false
+      "resume": true
     },
     "version": null,
     "account": null,
-    "testedVersion": null,
     "location": null
   },
   {
@@ -949,24 +689,11 @@
       ]
     },
     "caps": {
-      "streaming": true,
-      "reasoningReplay": true,
-      "tools": "peck",
-      "approvals": "live",
-      "askUser": true,
       "steer": true,
-      "interrupt": true,
-      "resume": true,
-      "mcpInject": false,
-      "usage": "per_turn",
-      "cost": "priced",
-      "quota": false,
-      "switchModel": true,
-      "needsTty": false
+      "resume": true
     },
     "version": null,
     "account": null,
-    "testedVersion": null,
     "location": null
   },
   {
@@ -991,24 +718,11 @@
       "cacheWrite": null
     },
     "caps": {
-      "streaming": true,
-      "reasoningReplay": true,
-      "tools": "peck",
-      "approvals": "live",
-      "askUser": true,
       "steer": true,
-      "interrupt": true,
-      "resume": true,
-      "mcpInject": false,
-      "usage": "per_turn",
-      "cost": "priced",
-      "quota": false,
-      "switchModel": true,
-      "needsTty": false
+      "resume": true
     },
     "version": null,
     "account": null,
-    "testedVersion": null,
     "location": null
   },
   {
@@ -1033,24 +747,11 @@
       "cacheWrite": null
     },
     "caps": {
-      "streaming": true,
-      "reasoningReplay": true,
-      "tools": "peck",
-      "approvals": "live",
-      "askUser": true,
       "steer": true,
-      "interrupt": true,
-      "resume": true,
-      "mcpInject": false,
-      "usage": "per_turn",
-      "cost": "priced",
-      "quota": false,
-      "switchModel": true,
-      "needsTty": false
+      "resume": true
     },
     "version": null,
     "account": null,
-    "testedVersion": null,
     "location": null
   },
   {
@@ -1066,24 +767,11 @@
     "contextWindow": null,
     "price": null,
     "caps": {
-      "streaming": true,
-      "reasoningReplay": false,
-      "tools": "engine",
-      "approvals": "live",
-      "askUser": true,
       "steer": true,
-      "interrupt": true,
-      "resume": true,
-      "mcpInject": true,
-      "usage": "cumulative",
-      "cost": "estimated",
-      "quota": true,
-      "switchModel": false,
-      "needsTty": false
+      "resume": true
     },
     "version": null,
     "account": null,
-    "testedVersion": "2.1.322",
     "location": null
   },
   {
@@ -1099,24 +787,11 @@
     "contextWindow": null,
     "price": null,
     "caps": {
-      "streaming": true,
-      "reasoningReplay": false,
-      "tools": "engine",
-      "approvals": "live",
-      "askUser": true,
       "steer": true,
-      "interrupt": true,
-      "resume": true,
-      "mcpInject": true,
-      "usage": "cumulative",
-      "cost": "unknown",
-      "quota": true,
-      "switchModel": true,
-      "needsTty": false
+      "resume": true
     },
     "version": null,
     "account": null,
-    "testedVersion": "0.167.2",
     "location": null
   },
   {
@@ -1132,24 +807,11 @@
     "contextWindow": null,
     "price": null,
     "caps": {
-      "streaming": true,
-      "reasoningReplay": false,
-      "tools": "engine",
-      "approvals": "live",
-      "askUser": true,
       "steer": true,
-      "interrupt": true,
-      "resume": true,
-      "mcpInject": true,
-      "usage": "cumulative",
-      "cost": "unknown",
-      "quota": true,
-      "switchModel": false,
-      "needsTty": false
+      "resume": true
     },
     "version": null,
     "account": null,
-    "testedVersion": "1.4.18",
     "location": null
   },
   {
@@ -1165,24 +827,11 @@
     "contextWindow": null,
     "price": null,
     "caps": {
-      "streaming": true,
-      "reasoningReplay": false,
-      "tools": "engine",
-      "approvals": "live",
-      "askUser": true,
       "steer": false,
-      "interrupt": true,
-      "resume": true,
-      "mcpInject": true,
-      "usage": "cumulative",
-      "cost": "estimated",
-      "quota": true,
-      "switchModel": true,
-      "needsTty": false
+      "resume": true
     },
     "version": null,
     "account": null,
-    "testedVersion": "1.0.77",
     "location": null
   }
 ]

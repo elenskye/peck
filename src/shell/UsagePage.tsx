@@ -269,8 +269,8 @@ const ClientQuota: React.FC<{ card: ClientCard; history: QuotaPoint[]; say: (m: 
   for (const q of history) latest.set(q.label, q);
   const fromClient = c.windows.length > 0;
   const windows = fromClient
-    ? c.windows.map((w) => ({ key: w.label, name: windowName(w.label, w.windowDurationMins), used: w.usedPercent, remaining: w.remainingAmount, reset: w.resetAtMs }))
-    : [...latest.values()].map((q) => ({ key: q.label, name: windowName(q.label, null), used: q.usedPercent as number | null, remaining: null as number | null, reset: q.resetsAt }));
+    ? c.windows.map((w) => ({ key: w.label, name: windowName(w.label, w.windowDurationMins), used: w.usedPercent, reset: w.resetAtMs }))
+    : [...latest.values()].map((q) => ({ key: q.label, name: windowName(q.label, null), used: q.usedPercent as number | null, reset: q.resetsAt }));
   const tag = fromClient ? STATUS[c.status] ?? c.status : windows.length ? "任务里报的" : STATUS[c.status] ?? c.status;
   return (
     <div className="pk-mod pk-mod--sunk q-client">
@@ -293,7 +293,7 @@ const ClientQuota: React.FC<{ card: ClientCard; history: QuotaPoint[]; say: (m: 
             <span className={cn("q-meter q-meter--sm", !stale && left != null && left <= 10 ? "is-bad" : !stale && left != null && left <= 25 && "is-warn")} style={{ ["--q-on" as string]: fill(s) }} role="meter" aria-valuenow={left ?? undefined} aria-valuemin={0} aria-valuemax={100} aria-label={`${c.label} ${w.name} ${stale ? "旧读数，" : ""}还剩 ${left == null ? "未知" : `${Math.round(left)}%`}`}>
               {Array.from({ length: 20 }, (_, i) => <i key={i} className={cn(i < lit && "is-on")} />)}
             </span>
-            <b className="q-window-v">{w.remaining != null ? `剩 ${w.remaining}` : left == null ? "未知" : `剩 ${Math.round(left)}%`}</b>
+            <b className="q-window-v">{left == null ? "未知" : `剩 ${Math.round(left)}%`}</b>
             <span className="hint q-window-r" title={w.reset ? `重置时间 ${when(w.reset)}` : undefined}>{stale ? "旧读数" : w.reset ? `${resetIn(w.reset)}重置` : ""}</span>
           </div>
         );

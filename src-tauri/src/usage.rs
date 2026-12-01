@@ -26,8 +26,6 @@ pub fn client_label(client: &str) -> &'static str {
 pub struct QuotaWindow {
     pub label: String,
     pub used_percent: Option<f64>,
-    #[serde(default)]
-    pub remaining_amount: Option<f64>,
     pub reset_at_ms: Option<i64>,
     pub window_duration_mins: Option<i64>,
 }
@@ -49,17 +47,13 @@ pub struct ClientCard {
     pub label: String,
     pub status: String,
     pub source: String,
-    pub coverage: String,
     pub account_id: Option<String>,
     #[serde(default)]
     pub account_label: Option<String>,
     pub tier: Option<String>,
     pub windows: Vec<QuotaWindow>,
-    pub raw_label: String,
     pub last_success_at: Option<i64>,
-    pub last_failure_at: Option<i64>,
     pub failure_reason: Option<String>,
-    pub collected_at: i64,
     pub fresh: bool,
     pub running: bool,
     pub installed: bool,
@@ -69,32 +63,27 @@ pub struct ClientCard {
 }
 
 impl ClientCard {
-    fn not_installed(client: &str, now: i64) -> Self {
-        Self { status: "not_installed".into(), collected_at: now, ..Self::base(client) }
+    fn not_installed(client: &str) -> Self {
+        Self { status: "not_installed".into(), ..Self::base(client) }
     }
 
     /// 装着、在跑，但这次没读到。
-    fn failed(client: &str, now: i64, status: &str, reason: String) -> Self {
-        Self { installed: true, running: true, collected_at: now, status: status.into(), failure_reason: Some(reason), last_failure_at: Some(now), ..Self::base(client) }
+    fn failed(client: &str, status: &str, reason: String) -> Self {
+        Self { installed: true, running: true, status: status.into(), failure_reason: Some(reason), ..Self::base(client) }
     }
 
     fn base(client: &str) -> Self {
-        let (source, coverage) = client_source_coverage(client);
         Self {
             client: client.into(),
             label: client_label(client).into(),
             status: "not_running".into(),
-            source: source.into(),
-            coverage: coverage.into(),
+            source: client_source(client).into(),
             account_id: None,
             account_label: None,
             tier: None,
             windows: vec![],
-            raw_label: String::new(),
             last_success_at: None,
-            last_failure_at: None,
             failure_reason: None,
-            collected_at: now_ms(),
             fresh: false,
             running: false,
             installed: false,
@@ -104,22 +93,14 @@ impl ClientCard {
     }
 }
 
-pub fn client_source_coverage(client: &str) -> (&'static str, &'static str) {
+/// 额度从哪读的（设置 → QUOTA 里写给站主看）。
+pub fn client_source(client: &str) -> &'static str {
     match client {
-        "muse-code" => (
-            "muse usage --json（schemaVersion 1）",
-            "Muse 订阅窗口与周窗口",
-        ),
-        "grok" => ("grok --no-auto-update usage --json", "Grok Build 订阅额度"),
-        "codex" => (
-            "Codex app-server account/rateLimits/read",
-            "Codex 默认配置账号的订阅窗口；其他配置或窗口的账号需另行核对",
-        ),
-        "claude-code" => (
-            "Claude Code /usage（非交互，不进模型）",
-            "Claude 订阅的 5 小时和每周窗口（桌面 App 和 Claude Code 共用）",
-        ),
-        _ => ("未知来源", "未知覆盖范围"),
+        "muse-code" => "muse usage --json（schemaVersion 1）",
+        "grok" => "grok --no-auto-update usage --json",
+        "codex" => "Codex app-server account/rateLimits/read",
+        "claude-code" => "Claude Code /usage（非交互，不进模型）",
+        _ => "未知来源",
     }
 }
 
@@ -128,8 +109,6 @@ pub fn client_source_coverage(client: &str) -> (&'static str, &'static str) {
 pub struct BalanceInfo {
     pub currency: String,
     pub total_balance: String,
-    pub granted_balance: Option<String>,
-    pub topped_up_balance: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -143,8 +122,6 @@ pub struct BalanceCard {
     pub message: String,
     #[serde(default)]
     pub last_success_at: Option<i64>,
-    #[serde(default)]
-    pub last_failure_at: Option<i64>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -174,7 +151,6 @@ pub fn parse_muse_usage(v: &Value, collected_at: i64) -> ClientCard {
     let mut card = ClientCard::base("muse-code");
     card.installed = true;
     card.running = true;
-    card.collected_at = collected_at;
     let allowance = v.get("allowance");
     let tier = allowance.and_then(|a| opt_str(a, "tier"));
     card.tier = tier.clone();
@@ -187,7 +163,6 @@ pub fn parse_muse_usage(v: &Value, collected_at: i64) -> ClientCard {
                     None => "当前窗口".into(),
                 },
                 used_percent: opt_f64(w, "usedPercent"),
-                remaining_amount: None,
                 reset_at_ms: opt_i64(w, "resetsAtMs"),
                 window_duration_mins: None,
             });
@@ -196,7 +171,6 @@ pub fn parse_muse_usage(v: &Value, collected_at: i64) -> ClientCard {
             windows.push(QuotaWindow {
                 label: "周窗口".into(),
                 used_percent: opt_f64(w, "usedPercent"),
-                remaining_amount: None,
                 reset_at_ms: opt_i64(w, "resetsAtMs"),
                 window_duration_mins: Some(7 * 24 * 60),
             });
@@ -211,7 +185,6 @@ pub fn parse_muse_usage(v: &Value, collected_at: i64) -> ClientCard {
         } else {
             "Muse 返回了，但没有已用比例。".into()
         });
-        card.last_failure_at = Some(collected_at);
         return card;
     }
     card.windows = windows;
@@ -221,12 +194,6 @@ pub fn parse_muse_usage(v: &Value, collected_at: i64) -> ClientCard {
     card.fresh = card
         .last_success_at
         .is_some_and(|t| (0..90_000).contains(&(collected_at - t)));
-    card.raw_label = format!(
-        "官方字段 allowance.window/weekly.usedPercent（0–100）与 resetsAtMs；source={}",
-        allowance
-            .and_then(|a| opt_str(a, "source"))
-            .unwrap_or_else(|| "muse usage（来源未提供）".into())
-    );
     card
 }
 
@@ -234,7 +201,6 @@ pub fn parse_codex_rate_limits(account: &Value, rate: &Value, collected_at: i64)
     let mut card = ClientCard::base("codex");
     card.installed = true;
     card.running = true;
-    card.collected_at = collected_at;
     let account_type = opt_str(account, "type");
     card.account_id = opt_str(rate, "accountId").or_else(|| opt_str(account, "accountId"));
     card.account_label = opt_str(account, "email");
@@ -242,7 +208,6 @@ pub fn parse_codex_rate_limits(account: &Value, rate: &Value, collected_at: i64)
         card.status = "not_logged_in".into();
         card.failure_reason =
             Some("Codex 当前为 API Key 认证，不能用 API Key 推断 ChatGPT 订阅额度。".into());
-        card.last_failure_at = Some(collected_at);
         return card;
     }
     if account.get("account").is_none() && account_type.is_none() && card.account_id.is_none() {
@@ -262,7 +227,6 @@ pub fn parse_codex_rate_limits(account: &Value, rate: &Value, collected_at: i64)
             "Codex app-server 已响应，但 rateLimitsByLimitId 未包含 usedPercent 窗口；未知不填 0。"
                 .into(),
         );
-        card.last_failure_at = Some(collected_at);
         return card;
     }
     windows.sort_by_key(|w| {
@@ -275,7 +239,6 @@ pub fn parse_codex_rate_limits(account: &Value, rate: &Value, collected_at: i64)
     card.status = "ok".into();
     card.fresh = true;
     card.last_success_at = Some(collected_at);
-    card.raw_label = "官方字段 rateLimitsByLimitId.*.usedPercent / windowDurationMins / resetsAt（秒级时间戳转毫秒）；未重复计算兼容 rateLimits".into();
     card
 }
 
@@ -292,7 +255,6 @@ fn collect_codex_windows(v: &Value, label: &str, out: &mut Vec<QuotaWindow>) {
             out.push(QuotaWindow {
                 label: label.to_string(),
                 used_percent: Some(used),
-                remaining_amount: None,
                 reset_at_ms: resets,
                 window_duration_mins: obj.get("windowDurationMins").and_then(Value::as_i64),
             });
@@ -319,7 +281,6 @@ pub fn parse_claude_statusline(v: &Value, collected_at: i64) -> ClientCard {
     let mut card = ClientCard::base("claude-code");
     card.installed = true;
     card.running = true;
-    card.collected_at = collected_at;
     let rl = v.get("rate_limits");
     let mut windows = vec![];
     if let Some(rl) = rl {
@@ -328,7 +289,6 @@ pub fn parse_claude_statusline(v: &Value, collected_at: i64) -> ClientCard {
                 windows.push(QuotaWindow {
                     label: label.into(),
                     used_percent: opt_f64(w, "used_percentage"),
-                    remaining_amount: None,
                     reset_at_ms: opt_i64(w, "resets_at").map(|s| {
                         if s < 10_000_000_000 {
                             s * 1000
@@ -348,7 +308,6 @@ pub fn parse_claude_statusline(v: &Value, collected_at: i64) -> ClientCard {
     if windows.iter().all(|w| w.used_percent.is_none()) {
         card.status = "fields_missing".into();
         card.failure_reason = Some("Claude Code status line 事件缺少 rate_limits.used_percentage；该字段仅在支持账户且已有模型响应后可能出现，缺失不等于 0。桌面 App 与 CLI 分开，桌面存在不算 CLI 读取。".into());
-        card.last_failure_at = Some(collected_at);
         return card;
     }
     card.windows = windows
@@ -358,7 +317,6 @@ pub fn parse_claude_statusline(v: &Value, collected_at: i64) -> ClientCard {
     card.status = "ok".into();
     card.fresh = false;
     card.last_success_at = Some(collected_at);
-    card.raw_label = "官方 status line 字段 rate_limits.five_hour/seven_day.used_percentage 与 resets_at；事件驱动，可能不新鲜".into();
     card
 }
 
@@ -580,7 +538,6 @@ pub fn gateway_quota_card(
     let mut card = ClientCard::base(client);
     card.installed = true;
     card.running = true;
-    card.collected_at = collected_at;
     card.account_id = old.and_then(|o| o.account_id.clone());
     card.account_label = old.and_then(|o| o.account_label.clone());
     card.tier = old.and_then(|o| o.tier.clone());
@@ -589,7 +546,6 @@ pub fn gateway_quota_card(
         .map(|w| QuotaWindow {
             label: w.label.clone(),
             used_percent: w.used_percent,
-            remaining_amount: None,
             reset_at_ms: w.resets_at,
             window_duration_mins: match w.label.as_str() {
                 "5 小时" => Some(300),
@@ -603,7 +559,6 @@ pub fn gateway_quota_card(
     card.fresh = true;
     card.last_success_at = Some(collected_at);
     card.source = "Peck 任务里引擎报的（Gateway）".into();
-    card.raw_label = "Peck 跑任务时引擎随结果报的订阅窗口（统一事件 quota.updated）".into();
     Some(apply_success(old, card))
 }
 
@@ -629,7 +584,6 @@ pub fn apply_success(old: Option<&ClientCard>, mut new_card: ClientCard) -> Clie
     if let Some(old) = old {
         if let (Some(old_id), Some(new_id)) = (&old.account_id, &new_card.account_id) {
             if old_id != new_id {
-                new_card.last_failure_at = None;
                 new_card.failure_reason = None;
                 return new_card;
             }
@@ -649,7 +603,6 @@ pub fn apply_failure(old: Option<&ClientCard>, mut failure: ClientCard) -> Clien
             if old.manual {
                 failure.manual = true;
                 failure.source = old.source.clone();
-                failure.raw_label = old.raw_label.clone();
             }
         } else if !old.windows.is_empty() {
             failure.previous = Some(QuotaSnapshot {
@@ -764,10 +717,9 @@ async fn run_capture_in(
 }
 
 async fn query_muse(path: &str) -> ClientCard {
-    let now = now_ms();
     let env = HashMap::from([("PATH".to_string(), path.to_string())]);
     let Some(bin) = cli_bin("muse", path) else {
-        return ClientCard::not_installed("muse-code", now);
+        return ClientCard::not_installed("muse-code");
     };
     let result = run_capture(
         &bin,
@@ -782,7 +734,7 @@ async fn query_muse(path: &str) -> ClientCard {
         Ok((true, stdout, _)) => match serde_json::from_str::<Value>(&stdout) {
             Ok(v) => parse_muse_usage(&v, now),
             Err(e) => {
-                ClientCard::failed("muse-code", now, "read_failed", format!("Muse usage 输出不是有效 JSON：{e}"))
+                ClientCard::failed("muse-code", "read_failed", format!("Muse usage 输出不是有效 JSON：{e}"))
             }
         },
         Ok((false, stdout, stderr)) => {
@@ -794,7 +746,6 @@ async fn query_muse(path: &str) -> ClientCard {
             let mut c = ClientCard::base("muse-code");
             c.installed = true;
             c.running = true;
-            c.collected_at = now;
             c.status = if msg.to_lowercase().contains("login")
                 || msg.contains("登录")
                 || msg.contains("auth")
@@ -808,11 +759,10 @@ async fn query_muse(path: &str) -> ClientCard {
             } else {
                 msg
             });
-            c.last_failure_at = Some(now);
             c
         }
         Err(e) => {
-            ClientCard::failed("muse-code", now, "read_failed", e)
+            ClientCard::failed("muse-code", "read_failed", e)
         }
     }
 }
@@ -821,7 +771,7 @@ async fn query_grok(path: &str) -> ClientCard {
     let now = now_ms();
     let env = HashMap::from([("PATH".to_string(), path.to_string())]);
     let Some(bin) = cli_bin("grok", path) else {
-        return ClientCard::not_installed("grok", now);
+        return ClientCard::not_installed("grok");
     };
     match run_capture(
         &bin,
@@ -839,30 +789,26 @@ async fn query_grok(path: &str) -> ClientCard {
                 let mut c = ClientCard::base("grok");
                 c.installed = true;
                 c.running = true;
-                c.collected_at = now;
                 if let Some(u) = used {
                     c.windows = vec![QuotaWindow {
                         label: "订阅窗口".into(),
                         used_percent: Some(u),
-                        remaining_amount: None,
                         reset_at_ms: opt_i64(&v, "resetsAtMs"),
                         window_duration_mins: None,
                     }];
                     c.status = "ok".into();
                     c.fresh = true;
                     c.last_success_at = Some(now);
-                    c.raw_label = "Grok usage --json 的 usedPercent 字段".into();
                 } else {
                     c.status = "fields_missing".into();
                     c.failure_reason = Some(
                         "Grok usage --json 已返回，但未包含可核实的已用比例字段；不填 0。".into(),
                     );
-                    c.last_failure_at = Some(now);
                 }
                 c
             }
             Err(e) => {
-                ClientCard::failed("grok", now, "read_failed", format!("Grok usage 输出不是有效 JSON：{e}"))
+                ClientCard::failed("grok", "read_failed", format!("Grok usage 输出不是有效 JSON：{e}"))
             }
         },
         Ok((false, stdout, stderr)) => {
@@ -874,7 +820,6 @@ async fn query_grok(path: &str) -> ClientCard {
             let mut c = ClientCard::base("grok");
             c.installed = true;
             c.running = true;
-            c.collected_at = now;
             // Known local limitation (tester-verified): not proof of not logged in.
             if msg.contains("can't show your plan") || msg.contains("Run /usage inside grok") {
                 c.status = "fields_missing".into();
@@ -890,11 +835,10 @@ async fn query_grok(path: &str) -> ClientCard {
                     msg
                 });
             }
-            c.last_failure_at = Some(now);
             c
         }
         Err(e) => {
-            ClientCard::failed("grok", now, "read_failed", e)
+            ClientCard::failed("grok", "read_failed", e)
         }
     }
 }
@@ -902,7 +846,7 @@ async fn query_grok(path: &str) -> ClientCard {
 async fn query_codex() -> ClientCard {
     let now = now_ms();
     let Some(bin) = codex_binary() else {
-        return ClientCard::not_installed("codex", now);
+        return ClientCard::not_installed("codex");
     };
     match codex_app_server(&bin).await {
         Ok((account, rate)) => parse_codex_rate_limits(&account, &rate, now),
@@ -910,14 +854,12 @@ async fn query_codex() -> ClientCard {
             let mut c = ClientCard::base("codex");
             c.installed = true;
             c.running = true;
-            c.collected_at = now;
             c.status = if e.contains("未登录") || e.to_lowercase().contains("not logged") {
                 "not_logged_in".into()
             } else {
                 "read_failed".into()
             };
             c.failure_reason = Some(e);
-            c.last_failure_at = Some(now);
             c
         }
     }
@@ -1067,9 +1009,9 @@ async fn query_claude(setup: Option<&ClaudeSetup>, variant: &str) -> ClientCard 
     let mut card = match out {
         Ok((_, stdout, _)) => match serde_json::from_str::<Value>(stdout.trim()) {
             Ok(v) => parse_claude_usage(&v, now),
-            Err(_) => failed_claude(now, "Claude Code 的 /usage 没给出能读的结果。"),
+            Err(_) => failed_claude("Claude Code 的 /usage 没给出能读的结果。"),
         },
-        Err(e) => failed_claude(now, &e),
+        Err(e) => failed_claude(&e),
     };
     if card.status != "ok" {
         // 终端里跑的 Claude Code 可能经 status line 送来过。
@@ -1087,11 +1029,9 @@ async fn query_claude(setup: Option<&ClaudeSetup>, variant: &str) -> ClientCard 
     card
 }
 
-fn failed_claude(now: i64, reason: &str) -> ClientCard {
+fn failed_claude(reason: &str) -> ClientCard {
     let mut c = ClientCard::base("claude-code");
     c.status = "query_failed".into();
-    c.collected_at = now;
-    c.last_failure_at = Some(now);
     c.failure_reason = Some(reason.into());
     c
 }
@@ -1114,7 +1054,6 @@ pub fn parse_claude_usage(v: &Value, collected_at: i64) -> ClientCard {
     let mut c = ClientCard::base("claude-code");
     c.installed = true;
     c.running = true;
-    c.collected_at = collected_at;
     let text = v.get("result").and_then(Value::as_str).unwrap_or("");
     let mut windows = vec![];
     for line in text.lines() {
@@ -1126,11 +1065,10 @@ pub fn parse_claude_usage(v: &Value, collected_at: i64) -> ClientCard {
         let Some(Ok(pct)) = rest.split_once('%').map(|(p, _)| p.trim().parse::<f64>()) else { continue };
         let reset = rest.split_once("resets ").and_then(|(_, r)| parse_claude_reset(r, collected_at));
         let (label, mins) = claude_window(title);
-        windows.push(QuotaWindow { label, used_percent: Some(pct), remaining_amount: None, reset_at_ms: reset, window_duration_mins: mins });
+        windows.push(QuotaWindow { label, used_percent: Some(pct), reset_at_ms: reset, window_duration_mins: mins });
     }
     if windows.is_empty() {
         c.status = "fields_missing".into();
-        c.last_failure_at = Some(collected_at);
     } else {
         c.status = "ok".into();
         c.windows = windows;
@@ -1205,9 +1143,7 @@ fn event_driven_card(client: &str, variant: &str, collected_at: i64) -> ClientCa
     let mut c = ClientCard::base(client);
     c.installed = true;
     c.running = true;
-    c.collected_at = collected_at;
     c.status = "fields_missing".into();
-    c.last_failure_at = Some(collected_at);
     if variant != "desktop" {
         let path = crate::mode::app_data_dir()
             .join("usage-events")
@@ -1235,7 +1171,6 @@ fn event_driven_card(client: &str, variant: &str, collected_at: i64) -> ClientCa
                 if let Some(fields) = event.get("fields") {
                     let mut card = parse_claude_statusline(fields, captured);
                     card.account_id = opt_str(fields, "accountId");
-                    card.collected_at = collected_at;
                     return card;
                 }
             }
@@ -1259,7 +1194,6 @@ pub fn stopped_card(
     old: Option<&ClientCard>,
     client: &str,
     installed: bool,
-    collected_at: i64,
 ) -> ClientCard {
     match old {
         Some(old)
@@ -1272,7 +1206,6 @@ pub fn stopped_card(
             c.fresh = false;
             c.running = false;
             c.installed = installed;
-            c.collected_at = collected_at;
             c.manual = old.manual;
             c
         }
@@ -1284,7 +1217,6 @@ pub fn stopped_card(
                 "not_installed".into()
             };
             c.installed = installed;
-            c.collected_at = collected_at;
             c
         }
     }
@@ -1343,7 +1275,7 @@ pub async fn refresh_clients_inner(
             }
         }
         if !is_installed {
-            let mut c = stopped_card(old, client, false, now);
+            let mut c = stopped_card(old, client, false);
             if old.is_none() || c.windows.is_empty() {
                 c.status = "not_installed".into();
             }
@@ -1354,7 +1286,7 @@ pub async fn refresh_clients_inner(
             continue;
         }
         let Some(variant) = running.get(client) else {
-            let c = stopped_card(old, client, true, now);
+            let c = stopped_card(old, client, true);
             persist_store(&store_arc, &c);
             cards.push(c);
             continue;
@@ -1408,7 +1340,7 @@ pub async fn refresh_clients_inner(
         }
         // A query finishing after the last user client exited must not refresh its snapshot.
         if !running_clients(&list_processes(), std::process::id() as i64).contains_key(client) {
-            let card = stopped_card(old, client, is_installed, now_ms());
+            let card = stopped_card(old, client, is_installed);
             persist_store(&store_arc, &card);
             cards.push(card);
             continue;
@@ -1525,15 +1457,11 @@ pub async fn usage_manual_snapshot(
         .unwrap_or(false);
     card.running =
         running_clients(&list_processes(), std::process::id() as i64).contains_key(&input.client);
-    card.collected_at = now;
     card.last_success_at = Some(now);
     card.source = format!("手工快照 · {}", input.note.trim());
-    card.raw_label =
-        "用户手工录入的已用比例（0–100），带来源说明与录入时间；与自动读取视觉区分".into();
     card.windows = vec![QuotaWindow {
         label: "手工快照窗口".into(),
         used_percent: input.used_percent,
-        remaining_amount: None,
         reset_at_ms: input.reset_at_ms,
         window_duration_mins: None,
     }];
@@ -1572,7 +1500,7 @@ async fn refresh_balance(
             provider: "anthropic".into(), label: "Anthropic API".into(), status: "unknown".into(),
             balances: vec![], checked_at: Some(now),
             message: "未知：普通推理 Key 无官方余额接口；Usage/Cost Analytics 需组织 Admin 权限且不等于余额，未调用冒充。".into(),
-            last_success_at: None, last_failure_at: None,
+            last_success_at: None,
         };
         if let Ok(store) = store_arc.lock() {
             let _ = store.usage_save_balance(&card);
@@ -1641,7 +1569,6 @@ async fn refresh_balance(
                         "未配置 DeepSeek Key：{e} 请在 API 工作台保存 DeepSeek Key 后再查询。"
                     ),
                     last_success_at: None,
-                    last_failure_at: Some(now),
                 };
                 return Ok(card);
             }
@@ -1670,8 +1597,6 @@ async fn refresh_balance(
                                     .unwrap_or_else(|| "未知币种".into()),
                                 total_balance: opt_str(b, "total_balance")
                                     .unwrap_or_else(|| "未知".into()),
-                                granted_balance: opt_str(b, "granted_balance"),
-                                topped_up_balance: opt_str(b, "topped_up_balance"),
                             })
                             .collect()
                     })
@@ -1693,7 +1618,6 @@ async fn refresh_balance(
                         "官方 GET /user/balance 返回金额与币种，未用本地费用推算。".into()
                     },
                     last_success_at: Some(now),
-                    last_failure_at: None,
                 }
             }
             Ok(resp) => BalanceCard {
@@ -1707,7 +1631,6 @@ async fn refresh_balance(
                     resp.status().as_u16()
                 ),
                 last_success_at: None,
-                last_failure_at: Some(now),
             },
             Err(e) => BalanceCard {
                 provider: "deepseek".into(),
@@ -1717,7 +1640,6 @@ async fn refresh_balance(
                 checked_at: Some(now),
                 message: format!("DeepSeek 余额查询失败：{e}"),
                 last_success_at: None,
-                last_failure_at: Some(now),
             },
         };
         Ok(card)
@@ -1742,7 +1664,6 @@ async fn refresh_balance(
         checked_at: Some(now),
         message: error,
         last_success_at: None,
-        last_failure_at: Some(now),
     });
     if card.status != "ok" {
         if let Some(old) = old.filter(|b| !b.balances.is_empty()) {
@@ -1788,8 +1709,7 @@ mod tests {
         let ws = crate::workspace::open_workspace(dir.to_str().unwrap()).unwrap();
         store.save_workspace(&ws).unwrap();
         let session = store.create_session(&ws.id, Some("t".into())).unwrap();
-        let plan = crate::flow::DispatchPlan { steps: vec![] };
-        let mut run = store.create_run(&session.id, "x", 960_001, &plan).unwrap();
+        let mut run = store.create_run(&session.id, "x", 960_001).unwrap();
         run.who = Some("cli:codex".into());
         store.save_run(&run).unwrap();
         assert!(!store.deepseek_running(), "别家的不算");
@@ -1812,7 +1732,6 @@ mod tests {
         assert_eq!(card.windows[0].used_percent, Some(25.0));
         assert_eq!(card.last_success_at, Some(1699990000000));
         assert!(!card.fresh);
-        assert!(card.raw_label.contains("mint"));
         let missing = parse_muse_usage(&json!({"schemaVersion":1,"allowance":{"tier":"pro"}}), 1);
         assert_eq!(missing.status, "fields_missing");
         // 服务器没给数据（站主的订阅 2026-11-16 以后一直这样）：说清楚是它没给，不是没登录。
@@ -1842,7 +1761,7 @@ mod tests {
         assert_eq!(history.captured_at, Some(100));
         assert_eq!(history.source, "手工录入 fixture");
         assert_eq!(history.windows[0].used_percent, Some(25.0));
-        assert!(stopped_card(Some(&result), "muse-code", true, 300)
+        assert!(stopped_card(Some(&result), "muse-code", true)
             .previous
             .is_some());
     }
@@ -2003,12 +1922,11 @@ mod tests {
         ok.windows = vec![QuotaWindow {
             label: "w".into(),
             used_percent: Some(10.0),
-            remaining_amount: None,
             reset_at_ms: None,
             window_duration_mins: None,
         }];
         ok.last_success_at = Some(100);
-        let stopped = stopped_card(Some(&ok), "codex", true, 200);
+        let stopped = stopped_card(Some(&ok), "codex", true);
         assert_eq!(stopped.status, "stale_stopped");
         assert_eq!(stopped.windows.len(), 1);
         let mut new_account = ok.clone();
@@ -2016,7 +1934,6 @@ mod tests {
         new_account.windows = vec![QuotaWindow {
             label: "w2".into(),
             used_percent: Some(5.0),
-            remaining_amount: None,
             reset_at_ms: None,
             window_duration_mins: None,
         }];

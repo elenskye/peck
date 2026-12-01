@@ -63,54 +63,6 @@ pub(crate) fn raw_kind(value: &Value, keys: &[&str]) -> Option<String> {
         .map(str::to_string)
 }
 
-/// 把整份 unified diff 按文件拆开，数加减行。`root` 是项目根（引擎给的是绝对路径时去掉它）。
-pub fn split_unified_diff(diff: &str, root: Option<&str>) -> Vec<super::event::FileDiff> {
-    use super::event::{FileChange, FileDiff};
-    let mut out: Vec<FileDiff> = Vec::new();
-    let mut current: Option<(FileDiff, String)> = None;
-    let flush = |current: &mut Option<(FileDiff, String)>, out: &mut Vec<FileDiff>| {
-        if let Some((mut file, text)) = current.take() {
-            file.patch = Some(text);
-            out.push(file);
-        }
-    };
-    for line in diff.split_inclusive('\n') {
-        if let Some(rest) = line.strip_prefix("diff --git ") {
-            flush(&mut current, &mut out);
-            let rest = rest.trim_end();
-            let (a, b) = rest.split_once(" b/").unwrap_or((rest, rest));
-            let old = relative(a.trim_start_matches("a/"), root);
-            let new = relative(b, root);
-            current = Some((
-                FileDiff {
-                    change: if old != new { FileChange::Renamed } else { FileChange::Modified },
-                    old_path: (old != new).then_some(old),
-                    path: new,
-                    additions: Some(0),
-                    deletions: Some(0),
-                    patch: None,
-                },
-                String::new(),
-            ));
-        }
-        let Some((file, text)) = current.as_mut() else {
-            continue;
-        };
-        text.push_str(line);
-        if line.starts_with("new file mode") {
-            file.change = FileChange::Added;
-        } else if line.starts_with("deleted file mode") {
-            file.change = FileChange::Deleted;
-        } else if line.starts_with('+') && !line.starts_with("+++") {
-            *file.additions.get_or_insert(0) += 1;
-        } else if line.starts_with('-') && !line.starts_with("---") {
-            *file.deletions.get_or_insert(0) += 1;
-        }
-    }
-    flush(&mut current, &mut out);
-    out
-}
-
 /// 绝对路径去掉项目根，变成相对路径；本来就是相对的原样返回。
 pub fn relative(path: &str, root: Option<&str>) -> String {
     match root {
@@ -286,6 +238,9 @@ pub(crate) fn minus(a: Option<u64>, b: Option<u64>) -> Option<u64> {
 pub(crate) mod fixtures {
     //! 夹具测试：`raw.jsonl` → 转换器 → 和 `events.jsonl` 比。
     //! 改了转换器、确认新结果是对的：`PECK_REGEN_FIXTURES=1 cargo test gateway` 重写 `events.jsonl`。
+    //!
+    //! 录夹具时各家 CLI 的版本（2026-11-12）：Claude Code 2.1.322、Codex 0.167.2、Muse 1.4.15（1.4.18 在 2026-11-13
+    //! 真跑核对过，事件的格式没变）、Grok 1.0.77。升级 CLI 后重录夹具、确认转换器没问题再改这里。
     use super::Emitted;
     use std::path::PathBuf;
 
@@ -320,7 +275,6 @@ pub(crate) mod fixtures {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::gateway::event::FileChange;
 
     /// 一次问三个问题（站主 2026-11-24 碰到的：Muse 问了 VER、TRUST、FILES，卡片只有第一个的选项）。
     #[test]
@@ -347,20 +301,6 @@ mod tests {
         assert_eq!(crate::gateway::Control::picks("都行", &[], 1), ["都行"]);
         assert_eq!(ask_summary(&asked, "x", &each), "VER：拆小步\nTRUST：弹卡片\nFILES：开关、全列");
         assert_eq!(ask_summary(&asked, "都行", &[]), "都行");
-    }
-
-    #[test]
-    fn unified_diff_is_split_per_file_with_counts() {
-        let diff = "diff --git a/src/a.ts b/src/a.ts\nindex 1..2 100644\n--- a/src/a.ts\n+++ b/src/a.ts\n@@ -1,2 +1,2 @@\n-old\n+new\n+more\n\
-diff --git a/new.txt b/new.txt\nnew file mode 100644\n--- /dev/null\n+++ b/new.txt\n@@ -0,0 +1 @@\n+hi\n\
-diff --git a/x.txt b/y.txt\nsimilarity index 100%\nrename from x.txt\nrename to y.txt\n";
-        let files = split_unified_diff(diff, None);
-        assert_eq!(files.len(), 3);
-        assert_eq!((files[0].path.as_str(), files[0].additions, files[0].deletions), ("src/a.ts", Some(2), Some(1)));
-        assert_eq!(files[1].change, FileChange::Added);
-        assert_eq!(files[2].change, FileChange::Renamed);
-        assert_eq!(files[2].old_path.as_deref(), Some("x.txt"));
-        assert!(files[0].patch.as_deref().unwrap().starts_with("diff --git a/src/a.ts"));
     }
 
     #[test]

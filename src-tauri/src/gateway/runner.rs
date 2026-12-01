@@ -11,7 +11,7 @@
 use super::event::{AgentEvent, EventBody, PermissionLevel, TurnEndReason};
 use super::log::EventSink;
 use super::{catalog, engines, mcp, AgentTask, Control};
-use crate::events::{RunStatus, StepStatus};
+use crate::events::RunStatus;
 use crate::harness::run::permission_of;
 use crate::state::AppState;
 use std::collections::HashMap;
@@ -197,9 +197,8 @@ pub(crate) fn start_engine_run(
         level,
         worktree,
         agent_id: &engine,
-        label: &label,
     })?;
-    let (run_id, step_id, workspace, workspace_id, cwd) = (claimed.run_id.clone(), claimed.step_id.clone(), claimed.workspace.clone(), claimed.workspace_id.clone(), claimed.cwd.clone());
+    let (run_id, workspace, workspace_id, cwd) = (claimed.run_id.clone(), claimed.workspace.clone(), claimed.workspace_id.clone(), claimed.cwd.clone());
     let (settings, folders) = (claimed.settings.clone(), claimed.folders.clone());
     let (mut refs, fork, allowed, hints) = {
         let db = store.lock().map_err(|e| crate::run::abandon(&store, &active_runs, &run_id, e.to_string()))?;
@@ -240,7 +239,7 @@ pub(crate) fn start_engine_run(
         // 引擎在收尾那一条里写的原因（「订阅额度用完了，几点重置」这类）：停下时的总结用它，不只写 Error。
         let last_error: Arc<Mutex<Option<String>>> = Arc::default();
         let seen_error = last_error.clone();
-        let sink = EventSink::new(id.clone(), Some(step_id.clone()), engine.clone(), Some(store.clone()), move |e: &AgentEvent| {
+        let sink = EventSink::new(id.clone(), engine.clone(), Some(store.clone()), move |e: &AgentEvent| {
             if let EventBody::MessageCompleted { text, .. } = &e.body {
                 if let Ok(mut t) = seen.lock() {
                     *t = text.clone();
@@ -284,7 +283,7 @@ pub(crate) fn start_engine_run(
         if let Some(text) = fork_note {
             sink.emit(EventBody::Notice { level: super::event::NoticeLevel::Info, text });
         }
-        let life = crate::run::Lifecycle::begin(&store, &active_runs, &claimed, &engine, &label, level, worktree);
+        let life = crate::run::Lifecycle::begin(&store, &active_runs, &claimed, level, worktree);
         // 停止：`run_cancel` 改成发打断（本机 MCP 里等着批的回退、提交也一起停）。
         let interrupt = control_tx.clone();
         let stop_id = id.clone();
@@ -464,16 +463,16 @@ pub(crate) fn start_engine_run(
         }
         unregister_sink(&id);
 
-        let (step_status, run_status, failure) = match &outcome {
+        let (run_status, failure) = match &outcome {
             Ok(o) => match o.reason {
-                TurnEndReason::Done => (StepStatus::Succeeded, RunStatus::Succeeded, None),
-                TurnEndReason::Interrupted => (StepStatus::Cancelled, RunStatus::Cancelled, None),
+                TurnEndReason::Done => (RunStatus::Succeeded, None),
+                TurnEndReason::Interrupted => (RunStatus::Cancelled, None),
                 other => {
                     let why = last_error.lock().ok().and_then(|w| w.clone()).filter(|w| !w.trim().is_empty());
-                    (StepStatus::Failed, RunStatus::Failed, Some(why.unwrap_or_else(|| format!("{other:?}"))))
+                    (RunStatus::Failed, Some(why.unwrap_or_else(|| format!("{other:?}"))))
                 }
             },
-            Err(e) => (StepStatus::Failed, RunStatus::Failed, Some(e.message.clone())),
+            Err(e) => (RunStatus::Failed, Some(e.message.clone())),
         };
         // 引擎停了还没回来的委派子任务：先停掉再拍收尾快照。
         interrupt_subs(&id);
@@ -515,7 +514,7 @@ pub(crate) fn start_engine_run(
             (_, Some(why)) => format!("{label} 没跑完：{why}"),
             _ => format!("{label} 没跑完。"),
         };
-        life.finish(step_status, run_status, summary, changeset);
+        life.finish(run_status, summary, changeset);
     });
     Ok(run_id)
 }
@@ -832,7 +831,6 @@ impl crate::store::Store {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::flow::DispatchPlan;
 
     /// member 派的 explorer 编号在 member 的前缀下面（v1.1.3）：审批按最长的前缀转；叫停 member 下面的不碰别人。
     #[test]
@@ -887,8 +885,7 @@ mod tests {
         let session = store.create_session(&ws.id, None).unwrap();
         // 快照登记表是整个进程共用的，别的测试会用 run-105：先占一个大号，这个任务拿到 run-910002。
         let mut store = store;
-        let filler = DispatchPlan { steps: vec![] };
-        store.create_run(&session.id, "占号", 910_001, &filler).unwrap();
+        store.create_run(&session.id, "占号", 910_001).unwrap();
         let store = Arc::new(Mutex::new(store));
         let active_runs: crate::run::ActiveRuns = Arc::default();
         let backend: Arc<dyn super::super::AgentBackend> =
@@ -1088,7 +1085,7 @@ mod tests {
         let session = store.create_session(&ws.id, None).unwrap();
         store.add_memory(&ws.id, "测试用 pnpm test", None).unwrap();
         let mut store = store;
-        store.create_run(&session.id, "占号", 970_001, &DispatchPlan { steps: vec![] }).unwrap();
+        store.create_run(&session.id, "占号", 970_001).unwrap();
         let store = Arc::new(Mutex::new(store));
         let active_runs: crate::run::ActiveRuns = Arc::default();
         let seen: Arc<Mutex<Vec<AgentTask>>> = Arc::default();
@@ -1244,10 +1241,7 @@ mod tests {
         };
         store.save_workspace(&ws).unwrap();
         let session = store.create_session(&ws.id, None).unwrap();
-        let plan = DispatchPlan {
-            steps: vec![],
-        };
-        store.create_run(&session.id, "x", 1, &plan).unwrap();
+        store.create_run(&session.id, "x", 1).unwrap();
         assert_eq!(store.run_engine("run-1").unwrap(), None, "旧任务没有引擎");
         store.set_run_engine("run-1", "codex").unwrap();
         assert_eq!(store.run_engine("run-1").unwrap().as_deref(), Some("codex"));

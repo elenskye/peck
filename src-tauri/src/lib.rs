@@ -4,7 +4,6 @@ mod api;
 mod commands;
 mod events;
 mod files;
-mod flow;
 mod gateway;
 mod harness;
 mod migrations;

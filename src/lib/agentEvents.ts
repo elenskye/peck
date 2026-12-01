@@ -66,8 +66,6 @@ export interface TokenUsage {
   reasoning?: number | null;
   /** 联网搜索了几次（v1.1.1）：供应商自己的搜索、Peck 的 web_search 都按次另收。 */
   webSearches?: number | null;
-  contextUsed?: number | null;
-  contextWindow?: number | null;
 }
 
 /** 花费从哪来：实报、按价格表算、CLI 估、不知道。 */
@@ -136,25 +134,11 @@ export type BackgroundStatus = "running" | "exited" | "stopped";
 
 // ── 能力标记（caps.rs）──
 
-export type ToolOwner = "peck" | "engine";
-export type ApprovalMode = "none" | "preset" | "live";
-export type UsageGranularity = "per_turn" | "cumulative" | "none";
-
 export interface AgentCaps {
-  streaming: boolean;
-  reasoningReplay: boolean;
-  tools: ToolOwner;
-  approvals: ApprovalMode;
-  askUser: boolean;
+  /** 能不能在它干活时追加一句话。 */
   steer: boolean;
-  interrupt: boolean;
+  /** 能不能续接上一次的会话。 */
   resume: boolean;
-  mcpInject: boolean;
-  usage: UsageGranularity;
-  cost: CostSource;
-  quota: boolean;
-  switchModel: boolean;
-  needsTty: boolean;
 }
 
 // ── 事件（event.rs 的 EventBody）──
@@ -176,8 +160,6 @@ export type EventBody =
   | {
       type: "session.config_changed";
       model?: string | null;
-      permission?: PermissionLevel | null;
-      effort?: string | null;
     }
   | { type: "turn.started"; turnId: string }
   | { type: "turn.completed"; turnId: string; reason: TurnEndReason; error?: string | null }
@@ -205,7 +187,6 @@ export type EventBody =
       diff?: FileDiff[];
       durationMs?: number | null;
     }
-  | { type: "diff.updated"; files: FileDiff[] }
   | { type: "plan.updated"; steps: PlanStep[]; explanation?: string | null }
   | {
       type: "approval.requested";
@@ -322,8 +303,6 @@ export interface ModelEntry {
   version?: string | null;
   /** CLI 引擎当前用的账号（设置里起的名字）。API 和没配账号的为空。 */
   account?: string | null;
-  /** 转换器按哪个版本的 CLI 写的；和 version 里的版本号不一样就提示「格式可能变了」。 */
-  testedVersion?: string | null;
   /** CLI 在哪找到的（家目录写成 ~）。 */
   location?: string | null;
 }

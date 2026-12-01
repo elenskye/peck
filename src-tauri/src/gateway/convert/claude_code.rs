@@ -416,8 +416,6 @@ impl ClaudeCodeConverter {
                     cache_write: n("cache_creation_input_tokens"),
                     reasoning: u["output_tokens_details"]["thinking_tokens"].as_u64(),
                     web_searches: None,
-                    context_used: None,
-                    context_window,
                 },
                 cost: match raw["total_cost_usd"].as_f64() {
                     Some(usd) => Cost {
@@ -512,7 +510,7 @@ impl LineConverter for ClaudeCodeConverter {
                         EventBody::SessionStarted {
                             engine: "claude-code".into(),
                             model: raw["model"].as_str().map(str::to_string),
-                            caps: AgentCaps::claude_code(),
+                            caps: AgentCaps::for_engine("claude-code"),
                             tools: raw["tools"]
                                 .as_array()
                                 .map(|t| t.iter().filter_map(|x| x.as_str().map(str::to_string)).collect())

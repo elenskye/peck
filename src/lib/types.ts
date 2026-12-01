@@ -1,4 +1,3 @@
-export type StepStatus = "pending" | "running" | "succeeded" | "failed" | "cancelled";
 export type RunStatus = "running" | "succeeded" | "failed" | "cancelled";
 export type FileChangeKind = "create" | "modify" | "delete";
 
@@ -51,19 +50,6 @@ export interface FileChangeItem {
   deletions: number;
 }
 
-export interface StepDescriptor {
-  id: string;
-  stepIndex: number;
-  agentId: string;
-  agentName: string;
-  title: string;
-  status: StepStatus;
-  exitCode?: number;
-  durationMs?: number;
-  startedAt?: number;
-  finishedAt?: number;
-}
-
 export interface RunRecord {
   id: string;
   number: number;
@@ -72,7 +58,6 @@ export interface RunRecord {
   status: RunStatus;
   startedAt: number;
   finishedAt?: number;
-  steps: StepDescriptor[];
   files: FileChangeItem[];
   summary?: string;
   /** 谁来干：`api:<供应商>/<模型>`（PLOOP 的主角色）、`cli:<引擎>`。 */

@@ -1545,8 +1545,8 @@ impl Run {
         };
         // 这一批里没派出去的（被打断了）：不等它们。
         if let Some((batch, next)) = self.batch.take() {
-            for i in next..spawns {
-                self.pool.skip(&batch, i);
+            for _ in next..spawns {
+                self.pool.skip(&batch);
             }
         }
         // 截的图跟在这一轮的工具结果后面（各家都要工具结果在前）。
@@ -1579,9 +1579,6 @@ impl Run {
         // 派出去的子代理：这一步等它做完才算完（后台发 `tool_call.completed`）。
         if !(name == agents::SPAWN_AGENT && status == ToolStatus::Ok) {
             self.emit(EventBody::ToolCallCompleted { call_id: call_id.to_string(), status, output: Some(output.clone()), exit_code, diff: diff.clone(), duration_ms: Some(started.elapsed().as_millis() as u64) });
-        }
-        if !diff.is_empty() {
-            self.emit(EventBody::DiffUpdated { files: self.ctx.diff_summary() });
         }
         let output = self.after_tool(call_id, name, input, status, output).await;
         Part::ToolResult { call_id: call_id.to_string(), output, is_error: status != ToolStatus::Ok }
@@ -1749,7 +1746,7 @@ impl Run {
     /// 这一批里没派出去的那一个（被拦了、这一档不能派）：记成已了结，这一批不等它。
     fn skip_spawn(&mut self) {
         if let Some((batch, next)) = self.batch.as_mut() {
-            self.pool.skip(batch, *next);
+            self.pool.skip(batch);
             *next += 1;
         }
     }
@@ -2241,7 +2238,7 @@ impl Run {
             None => (self.pool.open_batch(1), 0),
         };
         let fail = |pool: &agents::Pool, why: String| {
-            pool.skip(&batch, index);
+            pool.skip(&batch);
             (ToolStatus::Failed, why, None, vec![])
         };
         let kind_word = input.get("type").and_then(Value::as_str).unwrap_or("").trim().to_string();
@@ -2405,9 +2402,6 @@ impl Run {
             }
             let verdict = (kind == Kind::Auditor).then(|| agents::verdict_of(&text)).flatten();
             sink.root().emit(EventBody::SubagentCompleted { subagent_id: call.clone(), status });
-            if !changed.is_empty() {
-                sink.emit(EventBody::DiffUpdated { files: ctx.diff_summary() });
-            }
             let summary = match (status, &end.error) {
                 (ToolStatus::Ok, _) => text.lines().find(|l| !l.trim().is_empty()).map(|l| l.chars().take(200).collect::<String>()).unwrap_or_else(|| "做完了。".into()),
                 (ToolStatus::Cancelled, _) => "被停下了。".into(),
@@ -3301,7 +3295,7 @@ mod tests {
         let kept = events.clone();
         let (tx, rx) = mpsc::unbounded_channel();
         let (seen_tx, mut seen_rx) = mpsc::unbounded_channel::<AgentEvent>();
-        let sink2 = EventSink::new("run-t", None, "peck", None, move |e| {
+        let sink2 = EventSink::new("run-t", "peck", None, move |e| {
             let _ = seen_tx.send(e.clone());
             kept.lock().unwrap().push(e.clone());
         });
@@ -3711,7 +3705,7 @@ mod tests {
             })
             .collect();
         assert_eq!(started, ["list_directory", "read_file", "search_text", "write_patch", "bash_run", "update_plan", "ask_user"]);
-        assert!(t.contains(&"diff.updated") && t.contains(&"plan.updated") && t.contains(&"user_input.resolved"));
+        assert!(t.contains(&"plan.updated") && t.contains(&"user_input.resolved"));
         assert!(t.contains(&"reasoning.delta") && t.contains(&"message.completed"));
         assert_eq!(t.iter().filter(|x| **x == "usage.updated").count(), 8);
         // 每次请求都把上一轮的工具结果带回去；ASK 的回答在最后一次请求里。
@@ -4139,7 +4133,6 @@ mod tests {
         let sent = main_requests.lock().unwrap().clone();
         let last = texts(&sent, sent.len() - 1);
         assert!(last.contains("verdict=\\\"pass\\\"") && last.contains("changed: a.txt"), "{last}");
-        assert!(types(&events).contains(&"diff.updated"));
     }
 
     /// 照请求干活的假 worker（v1.1.3）：第一轮读划给它的那一块，第二轮把它写成任务里「写成 X」的 X（任务里带「顺手改 b.txt」
@@ -4311,7 +4304,7 @@ mod tests {
         drop(tx);
         let seen = Arc::new(Mutex::new(Vec::<AgentEvent>::new()));
         let kept = seen.clone();
-        let sink = EventSink::new("run-live-c", None, "peck", None, move |e| kept.lock().unwrap().push(e.clone()));
+        let sink = EventSink::new("run-live-c", "peck", None, move |e| kept.lock().unwrap().push(e.clone()));
         let out = backend.compact(task(&p, PermissionLevel::Plan, "/compact 页面里提到的类型"), sink, rx, Some("页面里提到的类型".into())).await.unwrap();
         for e in seen.lock().unwrap().iter() {
             match &e.body {
@@ -4799,7 +4792,7 @@ mod tests {
         let events = Arc::new(Mutex::new(Vec::<AgentEvent>::new()));
         let kept = events.clone();
         let (tx, rx) = mpsc::unbounded_channel();
-        let sink = EventSink::new("run-t", None, "peck", None, move |e| {
+        let sink = EventSink::new("run-t", "peck", None, move |e| {
             if let EventBody::ApprovalRequested { request_id, .. } = &e.body {
                 let _ = tx.send(Control::Approve { request_id: request_id.clone(), decision: ApprovalDecision::AllowOnce });
             }
@@ -4830,7 +4823,7 @@ mod tests {
         // 没有对话：不叫模型、停下说明
         let empty = PeckBackend::new(Arc::new(ScriptedModel::new("deepseek/deepseek-flash", vec![], Duration::ZERO)), config(&p, "deepseek/deepseek-flash"), vec![]);
         let (_tx, rx) = mpsc::unbounded_channel();
-        let out = empty.compact(task(&p, PermissionLevel::Edit, "/compact"), EventSink::new("run-e", None, "peck", None, |_| {}), rx, None).await.unwrap();
+        let out = empty.compact(task(&p, PermissionLevel::Edit, "/compact"), EventSink::new("run-e", "peck", None, |_| {}), rx, None).await.unwrap();
         assert_eq!(out.reason, TurnEndReason::Limit);
     }
 

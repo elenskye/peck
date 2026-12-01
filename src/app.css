@@ -267,8 +267,7 @@ body { overflow: hidden; }
 .dl-n { color: var(--color-text-3); text-align: right; user-select: none; -webkit-user-select: none; }
 .dl-m { user-select: none; -webkit-user-select: none; }
 .dl-t { white-space: pre-wrap; overflow-wrap: anywhere; color: var(--color-text); }
-.md { flex: 1 1 0; display: flex; flex-direction: column; gap: var(--space-3); font-size: var(--text-body); line-height: var(--leading-body); color: var(--color-text-2); }
-.md code { color: var(--color-text); background: var(--color-raised); padding: 0 var(--space-2); }
+.md { flex: 1 1 0; display: flex; flex-direction: column; gap: var(--space-3); }
 
 .files-body { flex: 1 1 0; min-height: 0; display: flex; flex-direction: column; }
 .files-tree { flex: 1 1 0; min-height: 0; display: flex; flex-direction: column; }
@@ -529,7 +528,7 @@ body { overflow: hidden; }
 
 /* ---------- 左栏：右键菜单、改名、拖动排顺序、文件夹不在了（v0.5 Refine 2） ---------- */
 .float.ctx-menu { z-index: 60; min-width: 232px; }
-.ctx-menu .pk-menu-action { font-size: var(--text-body); color: var(--color-text); }
+.ctx-menu .pk-menu-action { color: var(--color-text); }
 .ctx-menu .pk-menu-action:disabled { color: var(--color-text-3); cursor: not-allowed; }
 .ctx-menu .pk-menu-action:disabled .pk-i { color: var(--color-text-3); }
 .ctx-menu .ctx-danger .pk-i, .ctx-menu .ctx-danger.is-armed { color: var(--color-bad); }

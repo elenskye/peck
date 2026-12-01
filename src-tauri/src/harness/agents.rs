@@ -355,7 +355,7 @@ impl Pool {
     }
 
     /// 这一批里没派成的那一个（参数不对、到上限）：不等它。
-    pub fn skip(&self, batch: &Arc<Mutex<Batch>>, _index: usize) {
+    pub fn skip(&self, batch: &Arc<Mutex<Batch>>) {
         self.settle(batch, None, 0);
     }
 
@@ -693,7 +693,7 @@ mod tests {
         let report = |id: &str, kind| Report { call_id: id.into(), kind, status: ToolStatus::Ok, text: format!("{id} 的报告"), changed: vec![], verdict: None, cost_usd: 0.01 };
         assert!(pool.busy());
         pool.finish(&batch, 1, report("b", Kind::Explorer));
-        pool.skip(&batch, 2);
+        pool.skip(&batch);
         assert!(!pool.has_ready(), "还有一个没做完");
         let waiter = {
             let pool = pool.clone();
@@ -774,7 +774,7 @@ mod tests {
     fn the_board_tracks_status_and_never_reopens_a_finished_item() {
         let seen = Arc::new(Mutex::new(Vec::<Vec<BoardItem>>::new()));
         let kept = seen.clone();
-        let sink = EventSink::new("run-board-unit", None, "peck", None, move |e| {
+        let sink = EventSink::new("run-board-unit", "peck", None, move |e| {
             if let EventBody::BoardUpdated { items } = &e.body {
                 kept.lock().unwrap().push(items.clone());
             }

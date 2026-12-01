@@ -2,7 +2,7 @@ use crate::store::{now_ms, StoreResult};
 use rusqlite::Connection;
 use std::path::Path;
 
-pub const VERSION: i64 = 13;
+pub const VERSION: i64 = 14;
 const BASELINE: &str = include_str!("../migrations/0001_history.sql");
 const API: &str = include_str!("../migrations/0002_api.sql");
 const WORKER: &str = include_str!("../migrations/0003_worker.sql");
@@ -16,9 +16,10 @@ const SCHEDULES: &str = include_str!("../migrations/0010_schedules.sql");
 const ARCHIVE: &str = include_str!("../migrations/0011_archive.sql");
 const PROMPTS: &str = include_str!("../migrations/0012_prompts.sql");
 const ROUNDS: &str = include_str!("../migrations/0013_rounds.sql");
+const NO_STEPS: &str = include_str!("../migrations/0014_steps.sql");
 
 /// 每一版的迁移，按版本号排好。
-const STEPS: [(i64, &str); 13] = [
+const STEPS: [(i64, &str); 14] = [
     (1, BASELINE),
     (2, API),
     (3, WORKER),
@@ -32,6 +33,7 @@ const STEPS: [(i64, &str); 13] = [
     (11, ARCHIVE),
     (12, PROMPTS),
     (13, ROUNDS),
+    (14, NO_STEPS),
 ];
 
 pub fn migrate(conn: &mut Connection, path: &Path) -> StoreResult<()> {
@@ -172,6 +174,9 @@ mod tests {
         migrate(&mut conn, &path).unwrap();
         assert_eq!(conn.pragma_query_value(None, "user_version", |r| r.get::<_, i64>(0)).unwrap(), VERSION);
         assert!(table_exists(&conn, "prompts"));
+        assert!(!table_exists(&conn, "steps"), "v1.4.3 去掉了步骤");
+        let cols: Vec<String> = conn.prepare("SELECT name FROM pragma_table_info('runs')").unwrap().query_map([], |r| r.get(0)).unwrap().map(Result::unwrap).collect();
+        assert!(!cols.contains(&"plan".to_string()), "{cols:?}");
         assert!(backups(&root).is_empty(), "空库不备份");
         let _ = std::fs::remove_dir_all(root);
     }

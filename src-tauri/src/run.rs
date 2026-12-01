@@ -32,15 +32,13 @@ pub fn overlaps(a: &std::path::Path, b: &std::path::Path) -> bool {
 
 // ───────────────────────── Peck Loop 和 CLI 共用的发任务（v1.1.5 合并） ─────────────────────────
 
-use crate::events::{ChangeSetSummary, EventSink as RunSink, RunEvent, RunStatus, StepStatus};
-use crate::flow::{DispatchPlan, ResolvedStepPlan};
+use crate::events::{ChangeSetSummary, RunStatus};
 use crate::gateway::event::PermissionLevel;
 use crate::snapshot::{record_run_base, record_run_finish, ShadowRepo};
 use crate::store::{now_ms, Store};
 use std::collections::HashMap;
 use std::path::Path;
 use std::sync::{Arc, Mutex};
-use std::time::Instant;
 
 pub(crate) type ActiveRuns = Arc<Mutex<HashMap<String, ActiveRunContext>>>;
 
@@ -56,14 +54,11 @@ pub(crate) struct ClaimSpec<'a> {
     pub worktree: bool,
     /// 任务记录里的引擎：`peck` 或 CLI 引擎 id。
     pub agent_id: &'a str,
-    /// 步骤的名字（「Peck · DeepSeek V4 Pro」「Codex」）。
-    pub label: &'a str,
 }
 
 /// 占好的任务。
 pub(crate) struct Claimed {
     pub run_id: String,
-    pub step_id: String,
     pub workspace: PathBuf,
     pub workspace_id: String,
     pub settings: crate::workspace::ProjectSettings,
@@ -102,9 +97,7 @@ pub(crate) fn claim_run(spec: ClaimSpec) -> Result<Claimed, String> {
         }
         let number = db.next_run_number().map_err(|e| e.to_string())?;
         let run_id = format!("run-{number}");
-        let step_id = format!("{run_id}-step-1");
-        let plan = DispatchPlan { steps: vec![step_plan(&step_id, spec.agent_id, spec.label)] };
-        let mut record = db.create_run(spec.session_id, spec.prompt, number, &plan).map_err(|e| e.to_string())?;
+        let mut record = db.create_run(spec.session_id, spec.prompt, number).map_err(|e| e.to_string())?;
         record.who = Some(spec.who.to_string());
         record.permission = spec.permission.clone();
         if spec.worktree {
@@ -115,16 +108,13 @@ pub(crate) fn claim_run(spec: ClaimSpec) -> Result<Claimed, String> {
         db.set_run_engine(&run_id, spec.agent_id).map_err(|e| e.to_string())?;
         let (cancel_handle, cancel_rx) = ProcessCancelHandle::new();
         active.insert(run_id.clone(), ActiveRunContext { workspace_path: workspace.clone(), cancel_handle, writable });
-        Claimed { run_id, step_id, cwd: workspace.clone(), workspace, workspace_id: ws.id, settings: ws.settings, folders, cancel_rx }
+        Claimed { run_id, cwd: workspace.clone(), workspace, workspace_id: ws.id, settings: ws.settings, folders, cancel_rx }
     };
     // 独立工作区：先建好（建不了这个任务就算失败、写明原因）。任务在它里面做，主文件夹不动。
     let cwd = worktree_for(spec.store, spec.active_runs, &claimed.run_id, &claimed.workspace, spec.worktree)?;
     Ok(Claimed { cwd, ..claimed })
 }
 
-fn step_plan(step_id: &str, agent_id: &str, label: &str) -> ResolvedStepPlan {
-    ResolvedStepPlan { id: step_id.into(), step_index: 0, agent_id: agent_id.into(), agent_name: label.into(), title: label.into() }
-}
 
 /// 占了号、还没跑起来就出错了：任务记成失败（写明原因）、不再占着项目。给回原因，好接着 `?`。
 pub(crate) fn abandon(store: &Arc<Mutex<Store>>, active_runs: &ActiveRuns, run_id: &str, why: String) -> String {
@@ -169,18 +159,16 @@ pub(crate) fn worktree_for(store: &Arc<Mutex<Store>>, active_runs: &ActiveRuns, 
 /// 一个任务从开始到收尾：前后快照（项目和能改的其他文件夹）、任务事件、在跑的登记。
 pub(crate) struct Lifecycle {
     id: String,
-    step_id: String,
-    run_sink: RunSink,
+    store: Arc<Mutex<Store>>,
     repo: Option<ShadowRepo>,
     before: Option<String>,
     extras: Vec<(ShadowRepo, String)>,
-    started: Instant,
     active_runs: ActiveRuns,
 }
 
 impl Lifecycle {
-    /// 拍任务前的快照，发「开始了」。独立工作区的快照也存在项目自己的影子仓库里（改动记录、回退照常）。
-    pub fn begin(store: &Arc<Mutex<Store>>, active_runs: &ActiveRuns, c: &Claimed, agent_id: &str, label: &str, level: PermissionLevel, worktree: bool) -> Self {
+    /// 拍任务前的快照（任务记录占号时已经建好、标着在跑）。独立工作区的快照也存在项目自己的影子仓库里（改动记录、回退照常）。
+    pub fn begin(store: &Arc<Mutex<Store>>, active_runs: &ActiveRuns, c: &Claimed, level: PermissionLevel, worktree: bool) -> Self {
         let id = c.run_id.clone();
         let repo = if worktree { crate::worktree::shadow_repo(&c.cwd, &c.workspace).ok() } else { ShadowRepo::open_or_init(&c.workspace).ok() };
         let before = repo.as_ref().and_then(|r| {
@@ -190,11 +178,7 @@ impl Lifecycle {
         });
         // 能改的其他文件夹（v0.10）也拍快照：改动记在任务上、跟着任务回退。
         let extras = crate::harness::run::snapshot_extras(&id, &c.folders, level);
-        let run_sink = RunSink::new(store.clone());
-        let step = step_plan(&c.step_id, agent_id, label);
-        run_sink.emit(RunEvent::RunStarted { run_id: id.clone(), steps: vec![step.to_descriptor(StepStatus::Pending)] });
-        run_sink.emit(RunEvent::StepStarted { run_id: id.clone(), step_id: c.step_id.clone(), step_index: 0, agent_id: agent_id.into() });
-        Self { id, step_id: c.step_id.clone(), run_sink, repo, before, extras, started: Instant::now(), active_runs: active_runs.clone() }
+        Self { id, store: store.clone(), repo, before, extras, active_runs: active_runs.clone() }
     }
 
     /// 收尾快照：给回这一轮改了的文件（收尾提交用：`cwd` 是主文件夹，再是能改的其他文件夹，各自相对那个文件夹）和整份改动。
@@ -202,7 +186,7 @@ impl Lifecycle {
     pub fn snapshot_after(&self, cwd: &Path) -> (Vec<(PathBuf, Vec<String>)>, ChangeSetSummary) {
         let mut changeset = ChangeSetSummary::default();
         if let (Some(r), Some(before)) = (self.repo.as_ref(), self.before.as_ref()) {
-            if let Ok(after) = r.create_snapshot(&format!("{}-after", self.step_id)) {
+            if let Ok(after) = r.create_snapshot(&format!("{}-after", self.id)) {
                 record_run_finish(&self.id, after.clone());
                 changeset = r.diff_changeset(before, &after).unwrap_or_default();
             }
@@ -213,10 +197,12 @@ impl Lifecycle {
         (rounds, changeset)
     }
 
-    /// 发「做完了」（步骤和任务），不再占着项目。
-    pub fn finish(self, step: StepStatus, run: RunStatus, summary: String, changeset: ChangeSetSummary) {
-        self.run_sink.emit(RunEvent::StepFinished { run_id: self.id.clone(), step_id: self.step_id.clone(), status: step, exit_code: None, duration_ms: self.started.elapsed().as_millis() as u64, changeset });
-        self.run_sink.emit(RunEvent::RunFinished { run_id: self.id.clone(), status: run, summary });
+    /// 记下「做完了」（状态、结果那句话、改了的文件），不再占着项目。存不进去只在终端里记一笔。
+    pub fn finish(self, status: RunStatus, summary: String, changeset: ChangeSetSummary) {
+        let saved = self.store.lock().map_err(|e| e.to_string()).and_then(|mut db| db.finish_run(&self.id, status, summary, &changeset).map_err(|e| e.to_string()));
+        if let Err(error) = saved {
+            eprintln!("Peck 历史保存失败: {error}");
+        }
         if let Ok(mut runs) = self.active_runs.lock() {
             runs.remove(&self.id);
         }
@@ -249,10 +235,10 @@ mod claim_tests {
         let ws = crate::workspace::Workspace { id: "w1".into(), path: ws_dir.to_string_lossy().into_owned(), name: "试".into(), last_opened_at: 0, git_branch: None, hidden: false, settings: Default::default() };
         store.save_workspace(&ws).unwrap();
         let session = store.create_session(&ws.id, None).unwrap();
-        store.create_run(&session.id, "占号", 980_001, &DispatchPlan { steps: vec![] }).unwrap();
+        store.create_run(&session.id, "占号", 980_001).unwrap();
         let store = Arc::new(Mutex::new(store));
         let active: ActiveRuns = Arc::default();
-        let spec = || ClaimSpec { store: &store, active_runs: &active, session_id: &session.id, prompt: "改一下", who: "cli:codex", permission: None, level: PermissionLevel::Edit, worktree: false, agent_id: "codex", label: "Codex" };
+        let spec = || ClaimSpec { store: &store, active_runs: &active, session_id: &session.id, prompt: "改一下", who: "cli:codex", permission: None, level: PermissionLevel::Edit, worktree: false, agent_id: "codex" };
         let claimed = claim_run(spec()).unwrap();
         assert_eq!(claimed.cwd, claimed.workspace);
         assert!(claim_run(spec()).err().unwrap().contains("一次跑一个"));

@@ -522,7 +522,7 @@ pub(crate) fn review(store: &Arc<Mutex<Store>>, run_id: &str, proposal_id: &str,
         match l.sinks.get(run_id) {
             Some(s) if running => s.clone(),
             None if running => return Err("任务还在跑，等一下再批。".into()),
-            _ => EventSink::new(run_id.to_string(), None, engine, Some(store.clone()), |_| {}),
+            _ => EventSink::new(run_id.to_string(), engine, Some(store.clone()), |_| {}),
         }
     };
     if decision == "skip" {
@@ -700,7 +700,6 @@ pub fn skill_restore(workspace_id: String, name: String, id: String, state: taur
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::flow::DispatchPlan;
 
     fn temp_store() -> (PathBuf, Arc<Mutex<Store>>, crate::workspace::Workspace) {
         let root = std::env::temp_dir().join(format!("peck-c3-{}", uuid::Uuid::new_v4())).canonicalize_or_self();
@@ -733,8 +732,7 @@ mod tests {
     fn add_run(store: &Arc<Mutex<Store>>, ws: &str, number: u64, status: RunStatus) -> String {
         let mut db = store.lock().unwrap();
         let session = db.create_session(ws, None).unwrap();
-        let plan = DispatchPlan { steps: vec![] };
-        let mut r = db.create_run(&session.id, "x", number, &plan).unwrap();
+        let mut r = db.create_run(&session.id, "x", number).unwrap();
         r.status = status;
         db.save_run(&r).unwrap();
         r.id
@@ -826,7 +824,7 @@ mod tests {
     fn approving_after_the_task_writes_now_and_only_once() {
         let (root, store, ws) = temp_store();
         let run = add_run(&store, &ws.id, 700201, RunStatus::Succeeded);
-        let sink = EventSink::new(run.clone(), None, "peck", Some(store.clone()), |_| {});
+        let sink = EventSink::new(run.clone(), "peck", Some(store.clone()), |_| {});
         let reply = propose(&sink, Path::new(&ws.path), draft("peck-c3-release", "1. Bump\n2. Tag")).unwrap();
         assert!(reply.contains(".claude/skills/peck-c3-release/SKILL.md"), "{reply}");
         let pid = proposal_id(&store, &run);
@@ -841,7 +839,7 @@ mod tests {
         assert!(review(&store, &run, &pid, "save", None).unwrap_err().contains("批过"));
         assert!(review(&store, &run, "skill-nope", "save", None).unwrap_err().contains("没找到"));
         // 改的时候塞进 Key 的存不进去。（任务跑完了：另起一个 sink，序号接着日志里的。）
-        let sink = EventSink::new(run.clone(), None, "peck", Some(store.clone()), |_| {});
+        let sink = EventSink::new(run.clone(), "peck", Some(store.clone()), |_| {});
         propose(&sink, Path::new(&ws.path), draft("peck-c3-other", "1. x")).unwrap();
         let pid2 = proposal_id(&store, &run);
         let bad = Draft { body: "curl -H 'x-api-key: sk-ant-api03-Ab3dEf9hIj2kLm5nOp8q'".into(), ..draft("peck-c3-other", "") };
@@ -856,7 +854,7 @@ mod tests {
     fn approving_while_running_waits_for_the_end_of_the_task() {
         let (root, store, ws) = temp_store();
         let run = add_run(&store, &ws.id, 700202, RunStatus::Running);
-        let sink = EventSink::new(run.clone(), None, "peck", Some(store.clone()), |_| {});
+        let sink = EventSink::new(run.clone(), "peck", Some(store.clone()), |_| {});
         propose(&sink, Path::new(&ws.path), draft("peck-c3-later", "1. x")).unwrap();
         let pid = proposal_id(&store, &run);
         let e = review(&store, &run, &pid, "save", None).unwrap();
@@ -877,7 +875,7 @@ mod tests {
     fn a_queued_approval_lost_with_the_app_waits_again() {
         let (root, store, ws) = temp_store();
         let run = add_run(&store, &ws.id, 700205, RunStatus::Running);
-        let sink = EventSink::new(run.clone(), None, "peck", Some(store.clone()), |_| {});
+        let sink = EventSink::new(run.clone(), "peck", Some(store.clone()), |_| {});
         propose(&sink, Path::new(&ws.path), draft("peck-c3-lost", "1. x")).unwrap();
         let pid = proposal_id(&store, &run);
         let waiting = |store: &Arc<Mutex<Store>>| store.lock().unwrap().overview().unwrap().iter().flat_map(|p| p.tasks.clone()).map(|t| t.skills_waiting).sum::<u32>();
@@ -911,7 +909,7 @@ mod tests {
         let old = "---\nname: peck-c3-draw\ndescription: Draw a board\n---\nUse dw\n";
         std::fs::write(project.join("skills/peck-c3-draw/SKILL.md"), old).unwrap();
         let run = add_run(&store, &ws.id, 700203, RunStatus::Succeeded);
-        let sink = EventSink::new(run.clone(), None, "peck", Some(store.clone()), |_| {});
+        let sink = EventSink::new(run.clone(), "peck", Some(store.clone()), |_| {});
         assert!(propose(&sink, project, Draft { name: "peck-c3-draw".into(), description: "Draw a board".into(), body: "Use dw".into(), scope: "project".into() }).unwrap_err().contains("一字不差"));
         propose(&sink, project, Draft { name: "peck-c3-draw".into(), description: "Draw a board".into(), body: "Use dw, then dw check".into(), scope: "project".into() }).unwrap();
         // 和 Peck 自带的 Skill 同名：提不了（自带的只在开发 Peck 时改），项目里也不会多出文件。
@@ -944,7 +942,7 @@ mod tests {
         std::fs::create_dir_all(project.join(".claude/skills/peck-c3-used")).unwrap();
         std::fs::write(project.join(".claude/skills/peck-c3-used/SKILL.md"), "---\nname: peck-c3-used\ndescription: d\n---\nx\n").unwrap();
         let run = add_run(&store, &ws.id, 700204, RunStatus::Succeeded);
-        let sink = EventSink::new(run.clone(), None, "peck", Some(store.clone()), |_| {});
+        let sink = EventSink::new(run.clone(), "peck", Some(store.clone()), |_| {});
         for (name, input) in [("load_skill", serde_json::json!({"name": "peck-c3-used"})), ("Skill", serde_json::json!({"skill": "peck-c3-used"})), ("read_file", serde_json::json!({"path": "x"}))] {
             sink.emit(EventBody::ToolCallStarted { call_id: name.into(), name: name.into(), kind: crate::gateway::event::ToolKind::Read, title: "x".into(), input });
         }

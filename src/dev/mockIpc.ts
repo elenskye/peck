@@ -29,7 +29,6 @@ import type {
   ProjectOverview,
   RunRecord,
   Session,
-  StepDescriptor,
   TermEvent,
   TermState,
   ProjectSettings,
@@ -258,7 +257,6 @@ export const mockIpc = {
       record.status = "cancelled";
       record.finishedAt = Date.now();
       record.summary = "已停止：这一步没跑完。";
-      record.steps = record.steps.map((s) => (s.status === "running" || s.status === "pending" ? { ...s, status: "cancelled" } : s));
     }
   },
 
@@ -490,7 +488,7 @@ export const mockIpc = {
     if (!args.who.startsWith("cli:") || !replay) throw new Error("这个入口只跑 CLI 引擎（cli:…）。");
     if (!args.prompt.trim()) throw new Error("先写一句话。");
     const label = MOCK_MODEL_ENTRIES.find((e) => e.id === args.who)?.label ?? engine;
-    const { runId, record, workspaceId } = createAgentRecord(args.sessionId, withAttachments(args.prompt, args.images, args.uploads), args.who, args.permission ?? "edit", label);
+    const { runId, record, workspaceId } = createAgentRecord(args.sessionId, withAttachments(args.prompt, args.images, args.uploads), args.who, args.permission ?? "edit");
     if (args.worktree) {
       record.worktree = { path: `/mock/worktrees/${workspaceId}/${runId}`, appliedAt: null, discardedAt: null };
       worktreeState[runId] = { files: {}, conflicts: [] };
@@ -637,7 +635,7 @@ export const mockIpc = {
     const label = `Peck · ${entry?.label ?? who.slice(4)}`;
     const window = entry?.contextWindow ?? 1_000_000;
     const focus = args.focus?.trim();
-    const { runId, record } = createAgentRecord(args.sessionId, focus ? `/compact ${focus}` : "/compact", who, args.permission ?? "edit", label);
+    const { runId, record } = createAgentRecord(args.sessionId, focus ? `/compact ${focus}` : "/compact", who, args.permission ?? "edit");
     const k = (r: number) => Math.round(window * r);
     const header: ReplayEvent[] = [
       { type: "session.started", engine: "peck", model: who.slice(4), caps: PECK_CAPS, tools: [], mcp: [], sessionRef: `peck-${args.sessionId}`, version: null },
@@ -662,7 +660,7 @@ export const mockIpc = {
     const engine = args.who.replace(/^cli:/, "");
     const label = MOCK_MODEL_ENTRIES.find((e) => e.id === args.who)?.label ?? engine;
     const focus = args.focus?.trim();
-    const { runId, record } = createAgentRecord(args.sessionId, focus ? `/compact ${focus}` : "/compact", args.who, args.permission ?? "edit", label);
+    const { runId, record } = createAgentRecord(args.sessionId, focus ? `/compact ${focus}` : "/compact", args.who, args.permission ?? "edit");
     const window: Record<string, number | null> = { "claude-code": 1_000_000, codex: 475_000, muse: 1_007_997, grok: null };
     const header: ReplayEvent[] = [
       { type: "session.started", engine, model: null, caps: PECK_CAPS, tools: [], mcp: [], sessionRef: args.resume, version: null },
@@ -729,7 +727,7 @@ export const mockIpc = {
     const model = args.who.slice(4);
     const entry = MOCK_MODEL_ENTRIES.find((e) => e.id === args.who);
     const label = `Peck · ${entry?.label ?? model}`;
-    const { runId, record, workspaceId } = createAgentRecord(args.sessionId, withAttachments(args.prompt, args.images, args.uploads), args.who, args.permission ?? "edit", label);
+    const { runId, record, workspaceId } = createAgentRecord(args.sessionId, withAttachments(args.prompt, args.images, args.uploads), args.who, args.permission ?? "edit");
     if (args.worktree) record.worktree = { path: `/mock/worktrees/${workspaceId}/${runId}`, appliedAt: null, discardedAt: null };
     const files = (filesState[workspaceId] ??= {});
     const project = (memoryState[workspaceId]?.length ?? 0) > 0 || "AGENTS.md" in files || "CLAUDE.md" in files;
@@ -1079,18 +1077,16 @@ function forkNotice(sessionId: string, runId: string, family: string, to: string
   runs.forEach((r, i) => { if (familyOf(r.who) === family) last = i; });
   const since = runs.slice(last + 1);
   if (since.length === 0) return [];
-  const from = [...new Set(since.map((r) => r.steps[0]?.agentName ?? r.who ?? "旧记录"))];
+  const from = [...new Set(since.map((r) => MOCK_MODEL_ENTRIES.find((e) => e.id === r.who)?.label ?? r.who ?? "旧记录"))];
   return [{ type: "notice", level: "info", text: `换成 ${to} 接着做：前面 ${since.length} 次（${from.join("、")}）的经过带过去了；原来的会话留着，换回去照样接得上。` }];
 }
 
-function createAgentRecord(sessionId: string, prompt: string, who: string, permission: Permission, label: string) {
+function createAgentRecord(sessionId: string, prompt: string, who: string, permission: Permission) {
   const workspaceId = workspaceOfSession(sessionId);
   if (workspaceIsBusy(workspaceId)) throw new Error("同一个项目一次跑一个任务。");
   const number = runCounter++;
   const runId = `run-${number}`;
-  const engine = who.replace(/^(api|cli):/, "").split("/")[0];
-  const step: StepDescriptor = { id: `${runId}-step-1`, stepIndex: 0, agentId: who.startsWith("api:") ? "peck" : engine, agentName: label, title: label, status: "running", startedAt: Date.now() };
-  const record: RunRecord = { id: runId, number, sessionId, prompt, status: "running", startedAt: Date.now(), steps: [step], files: [], who, permission };
+  const record: RunRecord = { id: runId, number, sessionId, prompt, status: "running", startedAt: Date.now(), files: [], who, permission };
   runsState[sessionId] = [...(runsState[sessionId] ?? []), record];
   const session = sessionsState.find((s) => s.id === sessionId);
   if (session) session.updatedAt = Date.now();
@@ -1101,7 +1097,6 @@ function finishAgentRecord(record: RunRecord, end: AgentEnd, label: string) {
   record.status = end.reason === "done" ? "succeeded" : end.reason === "interrupted" ? "cancelled" : "failed";
   record.finishedAt = Date.now();
   record.summary = end.reason === "done" ? end.text || `${label} 做完了。` : record.status === "cancelled" ? "已停止。" : end.error ?? "没做完。";
-  record.steps = record.steps.map((s) => ({ ...s, status: record.status === "succeeded" ? "succeeded" : record.status === "cancelled" ? "cancelled" : "failed", finishedAt: Date.now(), durationMs: Date.now() - (s.startedAt ?? Date.now()) }));
   const kindOf = (d: FileDiff): FileChangeKind => (d.change === "added" ? "create" : d.change === "deleted" ? "delete" : "modify");
   record.files = end.diffs.map((d) => ({ path: d.path, kind: kindOf(d), additions: d.additions ?? 0, deletions: d.deletions ?? 0 }));
   for (const d of end.diffs) {

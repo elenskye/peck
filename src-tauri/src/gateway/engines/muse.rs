@@ -37,7 +37,7 @@ impl AgentBackend for MuseBackend {
     }
 
     fn caps(&self) -> AgentCaps {
-        AgentCaps::muse()
+        AgentCaps::for_engine("muse")
     }
 
     fn run(

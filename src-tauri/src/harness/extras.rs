@@ -377,7 +377,7 @@ fn unit_for(root: &Path, shadow: &Path, base: &str, latest: &str, before: bool, 
     let repo = ShadowRepo::with_shadow_dir(root, shadow)?;
     let now_tree = repo.create_snapshot(label)?;
     let tree = if before { base } else { latest }.to_string();
-    let mut files: Vec<UndoFile> = repo.diff_changeset(&tree, &now_tree)?.files.into_iter().map(|f| UndoFile { path: f.path, kind: f.kind, changed_since: false }).collect();
+    let mut files: Vec<UndoFile> = repo.diff_changeset(&tree, &now_tree)?.files.into_iter().map(|f| UndoFile { path: f.path, kind: f.kind }).collect();
     if !project {
         // 没有步骤收尾过（刚开始就被打断）时，拿现在的样子当任务后的样子。
         let after = if latest == base { now_tree.as_str() } else { latest };
@@ -451,7 +451,6 @@ fn describe(s: &Schedule) -> String {
 #[cfg(test)]
 pub(crate) mod testing {
     use super::*;
-    use crate::flow::DispatchPlan;
     pub use crate::harness::tools::testing::TempProject;
     use crate::snapshot::{record_run_base, record_run_finish};
 
@@ -477,9 +476,8 @@ pub(crate) mod testing {
     pub fn task(w: &World, number: u64, change: impl FnOnce(&TempProject)) -> RunRecord {
         let repo = ShadowRepo::with_shadow_dir(&w.p.dir, &w.root.join("shadow")).unwrap();
         let id = format!("run-{number}");
-        let plan = DispatchPlan { steps: vec![] };
         let mut db = w.store.lock().unwrap();
-        let mut record = db.create_run(&w.session, &format!("第 {number} 次"), number, &plan).unwrap();
+        let mut record = db.create_run(&w.session, &format!("第 {number} 次"), number).unwrap();
         let base = repo.create_snapshot(&format!("{id}-base")).unwrap();
         record_run_base(&id, &repo, base.clone());
         change(&w.p);

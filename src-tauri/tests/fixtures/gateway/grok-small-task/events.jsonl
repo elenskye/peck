@@ -1,5 +1,5 @@
-{"type":"session.started","engine":"grok","model":"grok-4.7","caps":{"streaming":true,"reasoningReplay":false,"tools":"engine","approvals":"live","askUser":true,"steer":false,"interrupt":true,"resume":true,"mcpInject":true,"usage":"cumulative","cost":"estimated","quota":true,"switchModel":true,"needsTty":false},"tools":[],"mcp":[],"sessionRef":"01a1ceb2-0668-7242-88f9-7cf66104da13","version":null}
-{"type":"session.config_changed","model":"grok-4.5","permission":null,"effort":null}
+{"type":"session.started","engine":"grok","model":"grok-4.7","caps":{"steer":false,"resume":true},"tools":[],"mcp":[],"sessionRef":"01a1ceb2-0668-7242-88f9-7cf66104da13","version":null}
+{"type":"session.config_changed","model":"grok-4.5"}
 {"type":"turn.started","turnId":"turn-1"}
 {"type":"message.delta","itemId":"grok-msg-1","text":"I'll"}
 {"type":"context.updated","used":1836,"window":null,"compactAt":null,"parts":[],"managedBy":"Grok"}
@@ -39,5 +39,5 @@
 {"type":"message.delta","itemId":"grok-msg-2","text":"."}
 {"type":"context.updated","used":17333,"window":null,"compactAt":null,"parts":[],"managedBy":"Grok"}
 {"type":"message.completed","itemId":"grok-msg-2","text":"Read notes.txt and wrote `grok` to stamp.txt."}
-{"type":"usage.updated","usage":{"input":16748,"output":162,"cacheRead":17664,"cacheWrite":0,"reasoning":72,"contextUsed":null,"contextWindow":null},"cost":{"usd":0.0397672,"source":"estimated"},"scope":"turn"}
+{"type":"usage.updated","usage":{"input":16748,"output":162,"cacheRead":17664,"cacheWrite":0,"reasoning":72},"cost":{"usd":0.0397672,"source":"estimated"},"scope":"turn"}
 {"type":"turn.completed","turnId":"turn-1","reason":"done","error":null}

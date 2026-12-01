@@ -68,10 +68,6 @@ pub enum EventBody {
     SessionConfigChanged {
         #[serde(default)]
         model: Option<String>,
-        #[serde(default)]
-        permission: Option<PermissionLevel>,
-        #[serde(default)]
-        effort: Option<String>,
     },
 
     // ── 回合 ──
@@ -131,10 +127,7 @@ pub enum EventBody {
         duration_ms: Option<u64>,
     },
 
-    // ── 改动、计划 ──
-    /// 这一回合到现在为止改了哪些文件（整份汇总，后一条替掉前一条）。
-    #[serde(rename = "diff.updated")]
-    DiffUpdated { files: Vec<FileDiff> },
+    // ── 计划 ──
     /// 任务清单（整份，后一条替掉前一条）。
     #[serde(rename = "plan.updated")]
     PlanUpdated {
@@ -386,7 +379,6 @@ impl EventBody {
             Self::ToolCallStarted { .. } => "tool_call.started",
             Self::ToolCallOutputDelta { .. } => "tool_call.output_delta",
             Self::ToolCallCompleted { .. } => "tool_call.completed",
-            Self::DiffUpdated { .. } => "diff.updated",
             Self::PlanUpdated { .. } => "plan.updated",
             Self::ApprovalRequested { .. } => "approval.requested",
             Self::ApprovalResolved { .. } => "approval.resolved",
@@ -418,7 +410,7 @@ impl EventBody {
 
     /// 全部类型名（给 TS 对照测试和文档用）。
     #[cfg(test)]
-    pub const TYPE_NAMES: [&'static str; 38] = [
+    pub const TYPE_NAMES: [&'static str; 37] = [
         "session.started",
         "session.config_changed",
         "turn.started",
@@ -430,7 +422,6 @@ impl EventBody {
         "tool_call.started",
         "tool_call.output_delta",
         "tool_call.completed",
-        "diff.updated",
         "plan.updated",
         "approval.requested",
         "approval.resolved",
@@ -749,11 +740,6 @@ pub struct TokenUsage {
     /// 联网搜索了几次（v1.1.1）：供应商自己的搜索按次收费，Peck 的 `web_search`（DeepSeek、Tavily）也按次记。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub web_searches: Option<u64>,
-    /// 现在上下文里有多少 tokens（能报的引擎才有）。
-    #[serde(default)]
-    pub context_used: Option<u64>,
-    #[serde(default)]
-    pub context_window: Option<u64>,
 }
 
 impl TokenUsage {
