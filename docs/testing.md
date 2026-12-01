@@ -27,7 +27,7 @@
 
 | 场景 | 怎么触发 | 看什么 |
 | --- | --- | --- |
-| Peck Loop 主线（`peckMock.ts`） | 任何一个 API 模型 | 看目录、读、读 PDF（`pdf_read`，跑着时一行进度）、Mathpix 的花钱卡片（`ALLOW?`，标题、琥珀标签「一次超过 $0.5」、只有 DENY / ALLOW）、搜、改（FILES 里标出来）、长输出命令（标题是那句说明「跑一遍测试」，点开先一行 `$ pnpm test`）、推上去的 `[ RISK ]` 卡片（标题「把这次的改动推到 GitHub」、红标签「推送或改 Git 历史」、「看命令」点了才露出命令）、清单、ASK、recap、花费、「想记住这几条」；任务头「第 N/40 轮」 |
+| Peck Loop 主线（`peckMock.ts`） | 任何一个 API 模型 | 看目录、读、读 PDF（`pdf_read`，跑着时一行进度）、Mathpix 的花钱卡片（`ALLOW?`，标题、琥珀标签「一次超过 $0.5」、只有 DENY / ALLOW）、搜、改（FILES 里标出来）、长输出命令（标题是那句说明「跑一遍测试」，点开先一行 `$ pnpm test`）、推上去的 `[ RISK ]` 卡片（标题「把这次的改动推到 GitHub」、红标签「推送或改 Git 历史」、「看命令」点了才露出命令）、清单、ASK、recap、花费、「想记住这几条」；任务头「第 N/100 轮」 |
 | 上下文 | 「长任务」；`/compact 重点`（PLOOP 做过的任务，比如 peck 的「设置面板加通知开关」） | 自动压缩三步；手动的那一次是一行「COMPACT 压缩上下文 · 重点：…」，下面三步、花费、「上下文压缩好了」 |
 | CLI 的用量和 `/compact` | 选一个 CLI 在 edge-gateway 的任务里发一句（回放带用量），再 `/compact 重点` | 输入框旁小环亮起，点开「压缩由 Codex 自己管」；`/compact` 那一次「Codex 不接收重点」一行、「CLI 自己压：Codex 自己压了一次上下文（你让它压的）」 |
 | 快照回退 | 「撤销」「撤掉」「回退」；`/undo` | 读 Skill → 列快照 → 复述 → `[ RISK ]`「回到任务 N 开始前（2 个文件）」→ ALLOW / DENY |
@@ -36,7 +36,7 @@
 | 留着的 dev server | 「dev server」 | 过程里一行「留着在跑」；右栏 TERM 头上一个 DEV 小片，点一下停 |
 | 花费上限 | 设置里上限设得比 0.42 低 | 发出去就停、写明原因 |
 | CLI 引擎 | 选一个 CLI | 回放 `src-tauri/tests/fixtures/gateway/` 的录音，碰到审批停下 |
-| 任务板（`agentsMock.ts`） | PLOOP 下句子带「任务板」或「member」（在没有任务在跑的项目里，比如 peck） | 过程最上面「任务板」：worker 1、2 和 member 1 在跑、worker 3（和 worker 1 划的同一个文件）排队，worker 1 做完它才跑；点 member 1 展开它的几步，它派的 explorer 再挂一层；设置 → AGENTS 五块、member 默认 40 轮同时 2 个 |
+| 任务板（`agentsMock.ts`） | PLOOP 下句子带「任务板」或「member」（在没有任务在跑的项目里，比如 peck） | 过程最上面「任务板」：worker 1、2 和 member 1 在跑、worker 3（和 worker 1 划的同一个文件）排队，worker 1 做完它才跑；点 member 1 展开它的几步，它派的 explorer 再挂一层；设置 → AGENTS 五块、member 默认 80 轮同时 2 个 |
 | 子代理（`agentsMock.ts`） | PLOOP 下句子带「派」「子代理」 | 两步「Spawn explorer: …」同时在跑，各自的几步挂在下面（头上「explorer · 模型名」，右边「1/30 轮」），两个都完了主线才接着改；任务头上「子代理 2 在跑」，点了滚到它们 |
 | 联网搜索、读网页 | 句子带「搜一下」「上网」「最新版」 | 「Searched the web 2 times, fetched 2 pages」一组：两步「Search the web: …」带来源，两步「Fetch …」（一步读到正文，点开头上的网址能用浏览器打开；一步跳到别的网站、失败）；回答写出处；花费行「搜 2 次」 |
 | 额度提醒 | 选一个 CLI；QUOTA 卡片里 Claude Code 每周 90% | 输入框上方「Claude Code 每周已用 90%，换成 Codex？」 |

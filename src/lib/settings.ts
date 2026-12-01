@@ -7,11 +7,11 @@ export type SubagentKind = "explorer" | "searcher" | "worker" | "member" | "audi
 
 /** 五类子代理（v1.1.2 起，member 是 v1.1.3）：设置 → AGENTS 一类一块，顺序照这里。默认的轮数、同时几个和后端一样。 */
 export const SUBAGENT_KINDS: Array<{ id: SubagentKind; does: string; parallel: number | null; rounds: number }> = [
-  { id: "explorer", does: "读、搜项目（只读）", parallel: 3, rounds: 24 },
-  { id: "searcher", does: "联网检索、深度调研", parallel: 3, rounds: 24 },
-  { id: "worker", does: "简单的改动，只改划给它的文件", parallel: 3, rounds: 24 },
-  { id: "member", does: "复杂的活，权限和主角色一样，能再派 explorer、searcher", parallel: 2, rounds: 40 },
-  { id: "auditor", does: "审这个任务的改动，一次一个", parallel: null, rounds: 24 },
+  { id: "explorer", does: "读、搜项目（只读）", parallel: 3, rounds: 48 },
+  { id: "searcher", does: "联网检索、深度调研", parallel: 3, rounds: 48 },
+  { id: "worker", does: "简单的改动，只改划给它的文件", parallel: 3, rounds: 48 },
+  { id: "member", does: "复杂的活，权限和主角色一样，能再派 explorer、searcher", parallel: 2, rounds: 80 },
+  { id: "auditor", does: "审这个任务的改动，一次一个", parallel: null, rounds: 48 },
 ];
 
 /** 一类子代理（v1.1.2）：关没关、用哪个模型（空着跟主角色）、最多几轮、同时几个（auditor 没有）。 */
@@ -50,11 +50,11 @@ export interface AppSettings {
   notifyDone: boolean;
   /** 每月花费上限（美元）：Peck Loop（API）这个月花到这么多，下一次请求前停下。空着不管。 */
   costCap: number | null;
-  /** Peck Loop 一个任务最多几轮（v0.10，5–1000，默认 40；后台发任务时读这里存的，跑着的任务每轮现读）。 */
+  /** Peck Loop 一个任务最多几轮（v0.10，5–1000，默认 100；后台发任务时读这里存的，跑着的任务每轮现读）。 */
   maxRounds: number;
   /** 任务不限轮数（v1.1.12，站主要的）：开着就不按轮数停，靠花费上限和原地打转收尾；ONE SHOT、子代理照旧有上限。 */
   roundsUnlimited: boolean;
-  /** ONE SHOT 最多几轮（v1.0.3，5–1000，默认 12）。 */
+  /** ONE SHOT 最多几轮（v1.0.3，5–1000，默认 24）。 */
   oneshotRounds: number;
   /** Dock 里的 App 图标。 */
   appIcon: "j2" | "a3";
@@ -80,9 +80,9 @@ export const DEFAULT_SETTINGS: AppSettings = {
   permission: "edit",
   notifyDone: true,
   costCap: 20,
-  maxRounds: 40,
+  maxRounds: 100,
   roundsUnlimited: false,
-  oneshotRounds: 12,
+  oneshotRounds: 24,
   appIcon: "j2",
   editorApp: "",
   seen: {},

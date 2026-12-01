@@ -24,12 +24,12 @@ function usage(usd: number, subagentId?: string): ReplayEvent {
 /** 成员名单：主角色和五类子代理（演示里都跟主角色）。 */
 export function rosterEvent(model: string): ReplayEvent {
   const members = [
-    { role: "main", model, rounds: 40 },
-    { role: "explorer", model, rounds: 24, parallel: 3 },
-    { role: "searcher", model, rounds: 24, parallel: 3 },
-    { role: "worker", model, rounds: 24, parallel: 3 },
-    { role: "member", model, rounds: 40, parallel: 2 },
-    { role: "auditor", model, rounds: 24 },
+    { role: "main", model, rounds: 100 },
+    { role: "explorer", model, rounds: 48, parallel: 3 },
+    { role: "searcher", model, rounds: 48, parallel: 3 },
+    { role: "worker", model, rounds: 48, parallel: 3 },
+    { role: "member", model, rounds: 80, parallel: 2 },
+    { role: "auditor", model, rounds: 48 },
   ];
   return { type: "agents.roster", members } as ReplayEvent;
 }

@@ -3043,7 +3043,7 @@ dependencies = [
 
 [[package]]
 name = "peck"
-version = "1.4.2"
+version = "1.4.3"
 dependencies = [
  "dom_query",
  "dom_smoothie",

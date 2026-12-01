@@ -29,8 +29,8 @@ use std::sync::{Arc, Mutex};
 use tokio::sync::{Notify, Semaphore};
 
 pub const SPAWN_AGENT: &str = "spawn_agent";
-/// 一句话（一个任务回合）里最多派几个：防止派个没完。
-pub const MAX_PER_TURN: u32 = 12;
+/// 一句话（一个任务回合）里最多派几个：防止派个没完（v1.4.3 从 12 放开）。
+pub const MAX_PER_TURN: u32 = 24;
 /// 报告给主角色的最长字数（多了截掉，原文在 LOG 和过程里）。
 const REPORT_BYTES: usize = 12_000;
 /// 给 auditor 的 Diff 最多多大。
@@ -76,13 +76,13 @@ impl Kind {
         self != Kind::Auditor
     }
 
-    /// 同时几个、最多几轮的默认：member 贵、活大，同时 2 个、40 轮；别的同时 3 个、24 轮。
+    /// 同时几个、最多几轮的默认：member 贵、活大，同时 2 个、80 轮；别的同时 3 个、48 轮（v1.4.3 从 40、24 放开）。
     pub fn default_parallel(self) -> u32 {
         if self == Kind::Member { 2 } else { DEFAULT_PARALLEL }
     }
 
     pub fn default_rounds(self) -> u32 {
-        if self == Kind::Member { 40 } else { DEFAULT_ROUNDS }
+        if self == Kind::Member { MEMBER_ROUNDS } else { DEFAULT_ROUNDS }
     }
 
     /// 这类子代理跑在哪一档：只读的三类 PLAN，worker、member 照任务的档位。
@@ -139,8 +139,9 @@ pub struct KindSettings {
     pub parallel: Option<u32>,
 }
 
-/// 默认：每类最多 24 轮、同时 3 个（member 另算，见 `Kind::default_*`）。
-pub const DEFAULT_ROUNDS: u32 = 24;
+/// 默认：每类最多 48 轮、同时 3 个（member 另算，见 `Kind::default_*`）。
+pub const DEFAULT_ROUNDS: u32 = 48;
+pub const MEMBER_ROUNDS: u32 = 80;
 pub const DEFAULT_PARALLEL: u32 = 3;
 
 /// 从界面设置读：四类的设置和每个模型的思考强度。
@@ -673,7 +674,7 @@ mod tests {
         let w = member(Kind::Worker, "deepseek/deepseek-flash".into(), p.clone(), &s[&Kind::Worker], &efforts);
         assert_eq!((w.rounds, w.parallel), (1000, 3), "worker 默认同时 3 个（v1.1.3），轮数最多 1000（v1.1.12）");
         let m = member(Kind::Member, "x".into(), p.clone(), &KindSettings::default(), &efforts);
-        assert_eq!((m.rounds, m.parallel), (40, 2), "member 默认同时 2 个、40 轮");
+        assert_eq!((m.rounds, m.parallel), (MEMBER_ROUNDS, 2), "member 默认同时 2 个、80 轮");
         let a = member(Kind::Auditor, "x".into(), p.clone(), &KindSettings { parallel: Some(5), ..Default::default() }, &efforts);
         assert_eq!(a.parallel, 1, "auditor 一个一个来");
         let e = member(Kind::Explorer, "x".into(), p, &s[&Kind::Explorer], &efforts);

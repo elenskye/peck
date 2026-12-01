@@ -1,12 +1,13 @@
 {
   "snapshot": {
     "source": "models.dev",
-    "date": "2026-11-12"
+    "date": "2026-12-01"
   },
   "providers": [
     {
       "id": "anthropic",
       "label": "Anthropic",
+      "modelsDev": "anthropic",
       "wire": "messages",
       "auth": "key",
       "baseUrl": "https://api.anthropic.com/v1"
@@ -14,6 +15,7 @@
     {
       "id": "openai",
       "label": "OpenAI",
+      "modelsDev": "openai",
       "wire": "responses",
       "auth": "key",
       "baseUrl": "https://api.openai.com/v1"
@@ -21,6 +23,7 @@
     {
       "id": "deepseek",
       "label": "DeepSeek",
+      "modelsDev": "deepseek",
       "wire": "chat",
       "dialect": "deepseek",
       "auth": "key",
@@ -29,6 +32,7 @@
     {
       "id": "aliyun",
       "label": "Aliyun",
+      "modelsDev": "alibaba-cn",
       "wire": "responses",
       "dialect": "qwen",
       "auth": "key",
@@ -40,6 +44,7 @@
     {
       "id": "google",
       "label": "Google Gemini",
+      "modelsDev": "google",
       "wire": "gemini",
       "auth": "key",
       "baseUrl": "https://generativelanguage.googleapis.com/v1beta"
@@ -47,12 +52,14 @@
     {
       "id": "vertex-anthropic",
       "label": "Vertex AI · Claude",
+      "modelsDev": "google-vertex-anthropic",
       "wire": "messages",
       "auth": "adc"
     },
     {
       "id": "vertex-google",
       "label": "Vertex AI · Gemini",
+      "modelsDev": "google-vertex",
       "wire": "gemini",
       "auth": "adc"
     }
@@ -80,7 +87,8 @@
         "output": 40,
         "cacheRead": 0.2,
         "cacheWrite": 10
-      }
+      },
+      "maxOutputFrom": "official"
     },
     {
       "id": "anthropic/claude-opus-5-5",
@@ -104,7 +112,8 @@
         "output": 20,
         "cacheRead": 0.2,
         "cacheWrite": 5
-      }
+      },
+      "maxOutputFrom": "official"
     },
     {
       "id": "anthropic/claude-sonnet-5-5",
@@ -128,7 +137,8 @@
         "output": 10,
         "cacheRead": 0.1,
         "cacheWrite": 2.5
-      }
+      },
+      "maxOutputFrom": "official"
     },
     {
       "id": "anthropic/claude-haiku-5-5",
@@ -161,7 +171,8 @@
             "cacheWrite": 0.625
           }
         ]
-      }
+      },
+      "maxOutputFrom": "official"
     },
     {
       "id": "openai/gpt-6.1-sol",
@@ -194,7 +205,8 @@
             "cacheWrite": 5
           }
         ]
-      }
+      },
+      "maxOutputFrom": "official"
     },
     {
       "id": "openai/gpt-6.1-terra",
@@ -227,7 +239,8 @@
             "cacheWrite": 2.5
           }
         ]
-      }
+      },
+      "maxOutputFrom": "official"
     },
     {
       "id": "openai/gpt-6-astra",
@@ -260,7 +273,8 @@
             "cacheWrite": 25
           }
         ]
-      }
+      },
+      "maxOutputFrom": "official"
     },
     {
       "id": "openai/gpt-6-luna",
@@ -293,7 +307,8 @@
             "cacheWrite": 0.25
           }
         ]
-      }
+      },
+      "maxOutputFrom": "official"
     },
     {
       "id": "deepseek/deepseek-v4-pro",
@@ -314,7 +329,8 @@
         "input": 0.66,
         "output": 1.98,
         "cacheRead": 0.022
-      }
+      },
+      "maxOutputFrom": "official"
     },
     {
       "id": "deepseek/deepseek-flash",
@@ -335,7 +351,8 @@
         "input": 0.15,
         "output": 0.6,
         "cacheRead": 0.003
-      }
+      },
+      "maxOutputFrom": "official"
     },
     {
       "id": "aliyun/qwen4-max",
@@ -353,10 +370,10 @@
       "tools": true,
       "vision": true,
       "price": {
-        "input": 1.413,
-        "output": 4.24,
-        "cacheRead": 0.07065,
-        "cacheWrite": 1.76625
+        "input": 1.497163,
+        "output": 4.491489,
+        "cacheRead": 0.074858,
+        "cacheWrite": 1.871454
       },
       "regionPrices": {
         "singapore": {
@@ -365,7 +382,9 @@
           "cacheRead": 0.075,
           "cacheWrite": 1.875
         }
-      }
+      },
+      "maxOutputThinking": 262144,
+      "maxOutputFrom": "official"
     },
     {
       "id": "aliyun/qwen3.8-max",
@@ -395,7 +414,8 @@
           "cacheRead": 0.25,
           "cacheWrite": 2.5
         }
-      }
+      },
+      "maxOutputFrom": "official"
     },
     {
       "id": "aliyun/qwen3.8-flash",
@@ -425,7 +445,8 @@
           "cacheRead": 0.016,
           "cacheWrite": 0.2
         }
-      }
+      },
+      "maxOutputFrom": "official"
     },
     {
       "id": "aliyun/qwen3.7-plus",
@@ -433,23 +454,23 @@
       "apiModel": "qwen3.7-plus",
       "label": "Qwen3.7 Plus",
       "contextWindow": 1000000,
-      "maxOutput": 64000,
+      "maxOutput": 131072,
       "thinking": "switch",
       "efforts": [],
       "tools": true,
       "vision": true,
       "price": {
-        "input": 0.276,
-        "output": 1.101,
-        "cacheRead": 0.0552,
-        "cacheWrite": 0.345,
+        "input": 0.2208,
+        "output": 0.8808,
+        "cacheRead": 0.04416,
+        "cacheWrite": 0.276,
         "tiers": [
           {
             "aboveTokens": 256000,
-            "input": 0.826,
-            "output": 3.301,
-            "cacheRead": 0.1652,
-            "cacheWrite": 1.0325
+            "input": 0.6608,
+            "output": 2.6408,
+            "cacheRead": 0.13216,
+            "cacheWrite": 0.826
           }
         ]
       },
@@ -469,7 +490,8 @@
             }
           ]
         }
-      }
+      },
+      "maxOutputFrom": "official"
     },
     {
       "id": "google/gemini-4-carbon",
@@ -477,7 +499,7 @@
       "apiModel": "gemini-4-carbon",
       "label": "Gemini 4 Carbon",
       "contextWindow": 1048576,
-      "maxOutput": 32768,
+      "maxOutput": 65536,
       "thinking": "always",
       "efforts": [
         "low",
@@ -490,7 +512,8 @@
         "input": 2,
         "output": 10,
         "cacheRead": 0.1
-      }
+      },
+      "maxOutputFrom": "official"
     },
     {
       "id": "google/gemini-4-argon",
@@ -498,7 +521,7 @@
       "apiModel": "gemini-4-argon",
       "label": "Gemini 4 Argon",
       "contextWindow": 1048576,
-      "maxOutput": 32768,
+      "maxOutput": 65536,
       "thinking": "always",
       "efforts": [
         "low",
@@ -511,7 +534,8 @@
         "input": 2,
         "output": 10,
         "cacheRead": 0.1
-      }
+      },
+      "maxOutputFrom": "official"
     },
     {
       "id": "google/gemini-3.8-flash",
@@ -532,7 +556,8 @@
         "input": 0.75,
         "output": 3.75,
         "cacheRead": 0.075
-      }
+      },
+      "maxOutputFrom": "official"
     },
     {
       "id": "google/gemini-3.5-flash-lite",
@@ -554,7 +579,8 @@
         "input": 0.3,
         "output": 2.5,
         "cacheRead": 0.03
-      }
+      },
+      "maxOutputFrom": "official"
     },
     {
       "id": "vertex-anthropic/claude-opus-5-5@default",
@@ -578,7 +604,8 @@
         "output": 20,
         "cacheRead": 0.2,
         "cacheWrite": 5
-      }
+      },
+      "maxOutputFrom": "official"
     },
     {
       "id": "vertex-anthropic/claude-sonnet-5-5@default",
@@ -602,7 +629,8 @@
         "output": 10,
         "cacheRead": 0.1,
         "cacheWrite": 2.5
-      }
+      },
+      "maxOutputFrom": "official"
     },
     {
       "id": "vertex-anthropic/claude-haiku-5-5@default",
@@ -635,7 +663,8 @@
             "cacheWrite": 0.625
           }
         ]
-      }
+      },
+      "maxOutputFrom": "official"
     },
     {
       "id": "vertex-google/gemini-4-carbon",
@@ -656,7 +685,8 @@
         "input": 2,
         "output": 10,
         "cacheRead": 0.1
-      }
+      },
+      "maxOutputFrom": "official"
     },
     {
       "id": "vertex-google/gemini-3.8-flash",
@@ -677,7 +707,8 @@
         "input": 0.75,
         "output": 3.75,
         "cacheRead": 0.075
-      }
+      },
+      "maxOutputFrom": "official"
     }
   ],
   "engines": [

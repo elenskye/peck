@@ -777,6 +777,6 @@ export interface PriceRow {
 export interface PriceView extends PriceRow { origin: "builtin" | "online" | "edited" | "custom" }
 export interface PriceVendor { id: string; label: string; modelsDev?: string | null }
 export interface PriceBook { fxRate: number; defaultFx: number; vendors: PriceVendor[]; rows: PriceView[]; builtinDate: string; refreshedAt: number | null }
-export interface PriceRefresh { book: PriceBook; report: { changed: string[]; same: number; missing: string[]; skippedCny: number } }
+export interface PriceRefresh { book: PriceBook; report: { changed: string[]; same: number; missing: string[]; skippedCny: number; limits: string[] } }
 export interface QuotaPoint { at: number; engine: string; label: string; usedPercent: number; resetsAt: number | null }
 export interface SpendOverview { since: number; points: SpendPoint[]; quota: QuotaPoint[] }

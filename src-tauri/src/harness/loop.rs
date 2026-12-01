@@ -40,14 +40,25 @@ use std::sync::{Arc, Mutex};
 use std::time::Instant;
 use tokio::sync::{mpsc, watch};
 
-/// 轮数上限的默认值（设置 → GENERAL 能调，见 `run::max_rounds`）：一个任务、ONE SHOT。子代理的在设置 → AGENTS。
-pub const DEFAULT_MAX_ROUNDS: u32 = 40;
-pub const DEFAULT_ONESHOT_ROUNDS: u32 = 12;
+/// 轮数上限的默认值（设置 → GENERAL 能调，见 `run::max_rounds`）：一个任务、ONE SHOT（v1.4.3 从 40、12 放开）。子代理的在设置 → AGENTS。
+pub const DEFAULT_MAX_ROUNDS: u32 = 100;
+pub const DEFAULT_ONESHOT_ROUNDS: u32 = 24;
 /// 轮数能调的范围（任务、ONE SHOT、子代理都是）：v1.1.12 起最多 1000（以前 400）。
 pub const MIN_ROUNDS: u32 = 5;
 pub const MAX_ROUNDS_CAP: u32 = 1000;
 /// 设置里关了「每个任务最多几轮」（v1.1.12）：不按轮数停。`round.started` 里的上限写 0。
 pub const UNLIMITED_ROUNDS: u32 = u32::MAX;
+/// 目录里没有这个模型的最大输出时给多少（目录里的模型都有，测试管着）。
+const FALLBACK_OUTPUT: u64 = 8192;
+/// 这一次的输出至少给这么多（窗口快满时也不再往下压）。
+const MIN_OUTPUT: u64 = 4096;
+
+/// 一次请求最多输出多少（v1.4.3）：模型的官方上限（含思考）；窗口里放不下「提示 + 输出」时少给一点，留 2% 余量
+/// （DeepSeek 这类要提示 + 输出不超过窗口，超了直接报错）。`used` 是估的提示大小。
+fn output_cap(limit: u64, window: Option<u64>, used: u64) -> u32 {
+    let room = window.map_or(u64::MAX, |w| w.saturating_sub(used + w / 50));
+    limit.min(room.max(MIN_OUTPUT)).min(u32::MAX as u64) as u32
+}
 /// 查资料太久（v1.3.0）：能改文件的一回合，轮数过半（不限轮数时第 20 轮）还一处没改，提醒一次先动手。
 const IDLE_ROUNDS_UNLIMITED: u32 = 20;
 /// 快到上限（v1.3.0）：主角色还剩这几轮时提醒一次收尾。
@@ -976,7 +987,7 @@ impl Run {
         compact::Restore { env, loaded, files }
     }
 
-    /// 一次请求的底子（系统提示、工具、思考、输出上限），对话另放。
+    /// 一次请求的底子（系统提示、工具、思考、输出上限），对话另放。输出上限是模型的最大输出，每轮发之前再按窗口压（`output_cap`）。
     fn request_base(&self, names: &[&'static str]) -> ModelRequest {
         let spec = self.model_spec();
         let effort = self.task.effort.clone().filter(|e| spec.is_some_and(|m| m.efforts.contains(e)));
@@ -992,7 +1003,7 @@ impl Run {
             tools: self.request_specs(names),
             thinking,
             effort,
-            max_output_tokens: spec.and_then(|m| m.max_output).unwrap_or(8192).clamp(1024, 32_000) as u32,
+            max_output_tokens: spec.and_then(|m| m.output_limit(thinking)).unwrap_or(FALLBACK_OUTPUT).min(u32::MAX as u64) as u32,
             web_search: self.native_search,
         }
     }
@@ -1036,7 +1047,7 @@ impl Run {
             _ => messages.push(Message { role: Role::User, parts: vec![ask] }),
         }
         // 思考也算在输出里：给够，免得摘要还没写就用完。
-        let model_max = self.model_spec().and_then(|m| m.max_output).unwrap_or(8192);
+        let model_max = self.model_spec().and_then(|m| m.max_output).unwrap_or(FALLBACK_OUTPUT);
         let request = ModelRequest { messages, max_output_tokens: compact::summary_max_output(window, model_max), ..base.clone() };
         let (tx, _rx) = mpsc::unbounded_channel::<ModelEvent>();
         let mut fut = self.provider.complete(request, tx, self.cancel_rx.clone());
@@ -1177,8 +1188,9 @@ impl Run {
                 }
             }
             self.push_user(notes.into_iter().map(|text| Part::Text { text }).collect());
-            let (_, raw) = self.report_context(names, window);
+            let (used, raw) = self.report_context(names, window);
             self.last_sent = raw;
+            let base_request = ModelRequest { max_output_tokens: output_cap(base_request.max_output_tokens as u64, window, used), ..base_request };
             round += 1;
             self.emit(EventBody::RoundStarted { round, max: if self.config.max_rounds == UNLIMITED_ROUNDS { 0 } else { self.config.max_rounds } });
             let mut attempt = 0usize;
@@ -1484,6 +1496,7 @@ impl Run {
             cancel: self.cancel_rx.clone(),
             vision: self.model_spec().is_some_and(|m| m.vision),
             pdf_images: self.pdf_images(),
+            web_kb: self.web_kb(),
             mathpix: tools::pdf::Mathpix::of(&self.config.search),
             sink: self.sink.clone(),
         }
@@ -1492,6 +1505,11 @@ impl Run {
     /// 读 PDF 一次最多附几张页图（按这个模型的窗口，v1.1.12；看不了图是 0）。
     fn pdf_images(&self) -> usize {
         self.model_spec().filter(|m| m.vision).map_or(0, |m| tools::pdf::image_budget(m.context_window))
+    }
+
+    /// 读网页一页最多放进几 KB（按这个模型的窗口，v1.4.3）。
+    fn web_kb(&self) -> usize {
+        tools::web::page_budget(self.model_spec().and_then(|m| m.context_window))
     }
 
     /// Mathpix 那两个（v1.4.0，engine-pdf 的）：填了两样 Key 才给（模拟模式也给）。
@@ -2434,6 +2452,12 @@ impl Run {
                 *spec = own;
             }
         }
+        // 读网页（v1.4.3）：一页放多少 KB 照这个模型的窗口。
+        if let Some(spec) = specs.iter_mut().find(|s| s.name == tools::WEB_FETCH) {
+            let kb = self.web_kb();
+            spec.input_schema["properties"]["max_kb"]["maximum"] = serde_json::json!(kb);
+            spec.input_schema["properties"]["max_kb"]["description"] = serde_json::json!(format!("How much of the page to put in the result, in KB. Default and maximum {kb}."));
+        }
         if names.contains(&agents::SPAWN_AGENT) {
             specs.push(agents::spawn_spec(&self.kinds));
         }
@@ -2880,6 +2904,8 @@ struct ReadKit {
     vision: bool,
     /// 读 PDF 一次最多附几张页图（按这个模型的窗口，v1.1.12；看不了图是 0）。
     pdf_images: usize,
+    /// 读网页一页最多几 KB（按这个模型的窗口，v1.4.3）。
+    web_kb: usize,
     /// 这个任务的 Mathpix（没填两样 Key、不是模拟模式时是空的）：`pdf_mathpix_quote` 照它的账本说要不要问。
     mathpix: Option<tools::pdf::Mathpix>,
     /// 读 PDF 的进度推成这一步的输出（v1.4.0）。
@@ -2980,7 +3006,7 @@ async fn read_job(kit: ReadKit, call_id: String, name: String, input: Value) -> 
             ReadOut::from(r)
         }
         // 读网页（v1.1.7）：失败（跳到别的网站、本机地址、类型不支持）写成普通的失败一步。
-        tools::WEB_FETCH => ReadOut::from(kit.fetcher.fetch(&kit.ctx, &input, kit.cancel.clone()).await.map(|t| (t, vec![]))),
+        tools::WEB_FETCH => ReadOut::from(kit.fetcher.fetch(&kit.ctx, &input, kit.web_kb, kit.cancel.clone()).await.map(|t| (t, vec![]))),
         _ => {
             let r = tokio::task::spawn_blocking(move || tools::run_sync(&kit.ctx, &name, &input)).await.unwrap_or_else(|_| tools::ToolResult::err("工具出错了。"));
             ReadOut::of(if r.ok { ToolStatus::Ok } else { ToolStatus::Failed }, r.text)
@@ -3124,6 +3150,52 @@ mod tests {
 
     fn usage(input: u64, output: u64) -> TokenUsage {
         TokenUsage { input: Some(input), output: Some(output), cache_read: Some(0), cache_write: Some(0), ..Default::default() }
+    }
+
+    /// 输出上限（v1.4.3）：平时给满模型的上限；窗口放不下「提示 + 输出」时少给，最少 4096。
+    #[test]
+    fn output_cap_is_the_model_limit_unless_the_window_is_short() {
+        let w = Some(1_048_576);
+        assert_eq!(output_cap(393_216, w, 100_000), 393_216);
+        assert_eq!(output_cap(393_216, w, 700_000), 1_048_576 - 700_000 - 1_048_576 / 50);
+        assert_eq!(output_cap(393_216, w, 1_040_000), 4096, "快满了也给 4096");
+        assert_eq!(output_cap(128_000, None, 900_000), 128_000, "不知道窗口的不压");
+        assert_eq!(output_cap(2_000, w, 1_040_000), 2_000, "模型自己的上限更小");
+    }
+
+    /// 记下每次请求、一句话答完的假模型。
+    struct Recorder {
+        requests: Arc<Mutex<Vec<ModelRequest>>>,
+    }
+
+    impl ModelProvider for Recorder {
+        fn complete(&self, request: ModelRequest, _events: mpsc::UnboundedSender<ModelEvent>, _cancel: watch::Receiver<bool>) -> BoxFuture<Result<crate::gateway::ModelResponse, GatewayError>> {
+            self.requests.lock().unwrap().push(request);
+            Box::pin(async {
+                Ok(crate::gateway::ModelResponse {
+                    message: Message { role: Role::Assistant, parts: vec![Part::Text { text: "好".into() }] },
+                    stop: StopReason::EndTurn,
+                    usage: usage(100, 5),
+                    cost: Cost { usd: Some(0.0), source: crate::gateway::event::CostSource::Priced },
+                    response_model: None,
+                })
+            })
+        }
+    }
+
+    /// 发出去的请求带的是官方的最大输出（不再是写死的 32,000）；百炼 qwen4-max 开思考时用思考的上限。
+    #[tokio::test]
+    async fn requests_carry_the_official_output_limit() {
+        for (model, effort, want) in [("anthropic/claude-opus-5-5", None, 128_000), ("deepseek/deepseek-flash", None, 393_216), ("aliyun/qwen4-max", Some("high"), 262_144), ("aliyun/qwen4-max", None, 131_072)] {
+            let p = TempProject::new();
+            let requests = Arc::new(Mutex::new(Vec::new()));
+            let backend = PeckBackend::new(Arc::new(Recorder { requests: requests.clone() }), config(&p, model), vec![]);
+            let mut t = task(&p, PermissionLevel::Plan, "你好");
+            t.effort = effort.map(str::to_string);
+            drive(&backend, t, |_| None).await;
+            let got = requests.lock().unwrap().first().map(|r| r.max_output_tokens);
+            assert_eq!(got, Some(want), "{model} {effort:?}");
+        }
     }
 
     /// 一次请求里的图超了预算（v1.1.12）：一次去到一半左右、留最新的，早先的换成一句话；没超不动。

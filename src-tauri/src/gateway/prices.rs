@@ -5,12 +5,14 @@
 //! - 国内的模型（DeepSeek、Aliyun）按人民币记，汇率默认 1 美元 = 6.7 人民币，能改；算出来的花费都折成美元（上限、QUOTA 都是美元）。
 //! - 用在两处：Peck Loop 每次请求的花费（`ModelSpec::cost` 先查这里，查不到才用目录里的价格），QUOTA 页给 CLI 折算（`spend.rs`）。
 //! - 站主改的、刷新来的存在 `app_settings` 的 `prices`；内置的随版本更新，改过的盖在上面。
+//! - REFRESH 顺带刷新目录里没查过官方文档的模型的最大输出（v1.4.3，models.dev 的 `limit.output`），也存在这里。
 
-use super::catalog::PriceTier;
+use super::catalog::{Catalog, MaxOutputFrom, PriceTier};
 use super::event::TokenUsage;
 use crate::store::Store;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+use std::collections::BTreeMap;
 use std::sync::{OnceLock, RwLock};
 
 const BUILTIN: &str = include_str!("../../defaults/prices.json");
@@ -90,6 +92,8 @@ pub struct Saved {
     pub edits: Vec<PriceRow>,
     pub online: Vec<PriceRow>,
     pub refreshed_at: Option<i64>,
+    /// 刷新来的最大输出：目录里的模型 id → tokens。
+    pub limits: BTreeMap<String, u64>,
 }
 
 /// 现在生效的价格表。
@@ -97,6 +101,7 @@ pub struct Saved {
 pub struct Book {
     pub fx_rate: f64,
     pub rows: Vec<PriceRow>,
+    pub limits: BTreeMap<String, u64>,
 }
 
 fn fx_ok(v: f64) -> bool {
@@ -114,7 +119,7 @@ impl Book {
                 }
             }
         }
-        Self { fx_rate: saved.fx_rate.filter(|v| fx_ok(*v)).unwrap_or(DEFAULT_FX), rows }
+        Self { fx_rate: saved.fx_rate.filter(|v| fx_ok(*v)).unwrap_or(DEFAULT_FX), rows, limits: saved.limits.clone() }
     }
 
     /// 按模型名找：原样、去掉 `[1m]`、`@default`、供应商前缀（`meta/`）、强度后缀（`-medium`）、日期后缀。
@@ -199,6 +204,11 @@ pub fn book() -> Book {
 /// Peck Loop 每次请求用：查得到就按价格表（带分档），查不到 `None`（再退回目录里的价格）。
 pub fn usd_for(name: &str, usage: &TokenUsage) -> Option<f64> {
     book_cell().read().ok()?.usd_for(name, usage, true, crate::store::now_ms())
+}
+
+/// REFRESH 拿到的最大输出（`ModelSpec::output_limit` 用）。
+pub fn refreshed_limit(model_id: &str) -> Option<u64> {
+    book_cell().read().ok()?.limits.get(model_id).copied()
 }
 
 /// 模型列表里给界面看的价格（原币种）。
@@ -348,6 +358,8 @@ pub struct RefreshReport {
     pub missing: Vec<String>,
     /// 人民币的（不刷新）。
     pub skipped_cny: usize,
+    /// 最大输出变了的。
+    pub limits: Vec<String>,
 }
 
 /// models.dev 的一个模型 → 价格（美元）。
@@ -414,7 +426,22 @@ pub fn apply_refresh(saved: &mut Saved, data: &Value, now: i64) -> RefreshReport
     }
     saved.online = online;
     saved.refreshed_at = Some(now);
+    report.limits = refresh_limits(super::catalog::catalog(), saved, data);
     report
+}
+
+/// 最大输出：没查过官方文档的模型按 models.dev 报的 `limit.output` 记下（没报的不动）。返回变了的。
+fn refresh_limits(catalog: &Catalog, saved: &mut Saved, data: &Value) -> Vec<String> {
+    let mut changed = Vec::new();
+    for m in catalog.models.iter().filter(|m| m.max_output_from != MaxOutputFrom::Official) {
+        let Some(dev) = catalog.provider(&m.provider).and_then(|p| p.models_dev.as_deref()) else { continue };
+        let Some(n) = data[dev]["models"][&m.api_model]["limit"]["output"].as_u64().filter(|n| *n > 0) else { continue };
+        if saved.limits.get(&m.id).copied().or(m.max_output) != Some(n) {
+            changed.push(m.label.clone());
+        }
+        saved.limits.insert(m.id.clone(), n);
+    }
+    changed
 }
 
 fn prices_equal(a: &PriceRow, b: &PriceRow) -> bool {
@@ -523,7 +550,7 @@ mod tests {
     #[test]
     fn yuan_prices_are_converted_with_the_rate() {
         let row = PriceRow { model: "x".into(), label: "X".into(), vendor: "deepseek".into(), currency: Currency::Cny, input: 2.0, output: 8.0, cache_read: Some(0.2), cache_write: None, tiers: vec![], peak: Some(2.0) };
-        let book = Book { fx_rate: 8.0, rows: vec![row.clone()] };
+        let book = Book { fx_rate: 8.0, rows: vec![row.clone()], limits: Default::default() };
         // 2026-11-15 是周日（北京时间 10 点）：不是高峰。(100 万 × 2 + 50 万 × 8 + 100 万 × 0.2) / 百万 = ¥6.2 → $0.775
         let sunday_10 = 1_794_708_000_000;
         assert!(!is_peak(sunday_10));
@@ -575,5 +602,23 @@ mod tests {
         // 改过的还是站主的。
         assert_eq!(book.find("claude-opus-5-5").unwrap().output, 99.0);
         assert_eq!(view(&saved).rows.iter().find(|r| r.row.model == "gpt-6-luna").unwrap().origin, Origin::Online);
+    }
+
+    /// 查过官方文档的上限不跟着刷新；推断的、models.dev 的照 models.dev 报的记下。
+    #[test]
+    fn refresh_limits_skip_official_ones() {
+        let mut catalog = crate::gateway::catalog::catalog().clone();
+        let data = json!({
+            "deepseek": { "models": { "deepseek-flash": { "limit": { "output": 500_000 } }, "deepseek-v4-pro": { "limit": { "output": 1 } } } },
+        });
+        let mut saved = Saved::default();
+        assert!(refresh_limits(&catalog, &mut saved, &data).is_empty(), "目录里都是官方的");
+        assert!(saved.limits.is_empty());
+        catalog.models.iter_mut().find(|m| m.id == "deepseek/deepseek-flash").unwrap().max_output_from = MaxOutputFrom::Inferred;
+        let changed = refresh_limits(&catalog, &mut saved, &data);
+        assert_eq!(changed.len(), 1);
+        assert_eq!(saved.limits.get("deepseek/deepseek-flash"), Some(&500_000));
+        assert!(refresh_limits(&catalog, &mut saved, &data).is_empty(), "第二次没变");
+        assert_eq!(Book::from_saved(&saved).limits.get("deepseek/deepseek-flash"), Some(&500_000));
     }
 }

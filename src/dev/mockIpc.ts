@@ -436,7 +436,7 @@ export const mockIpc = {
   async pricesRefresh(): Promise<PriceRefresh> {
     priceRefreshedAt = Date.now();
     const rows = mockPriceBook().rows;
-    return { book: mockPriceBook(), report: { changed: [], same: rows.filter((r) => r.currency === "USD").length - 2, missing: ["Orchestrator G1 Pro", "Grok 4.7 Fast"], skippedCny: rows.filter((r) => r.currency === "CNY").length } };
+    return { book: mockPriceBook(), report: { changed: [], same: rows.filter((r) => r.currency === "USD").length - 2, missing: ["Orchestrator G1 Pro", "Grok 4.7 Fast"], skippedCny: rows.filter((r) => r.currency === "CNY").length, limits: [] } };
   },
   async gatewayConfigGet(): Promise<GatewaySettings> {
     return { config: structuredClone(gatewayConfigState), adc: false };
@@ -1152,7 +1152,7 @@ async function replayAgent(
     }
     const round = rounds[i];
     // Peck Loop 每问一次模型发一条（v1.1.11，任务头上「第 N/上限 轮」）。
-    if (opts.countSpend) send({ type: "round.started", round: i + 1, max: 40 } as ReplayEvent);
+    if (opts.countSpend) send({ type: "round.started", round: i + 1, max: 100 } as ReplayEvent);
     for (const ev of typeof round === "function" ? round(state) : round) {
       if (run.stopped) break;
       await pause(ev.type.endsWith(".delta") ? 35 : 150);

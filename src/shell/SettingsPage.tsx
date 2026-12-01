@@ -224,10 +224,10 @@ const General: React.FC<Props> = ({ settings, onSettings, apiStatus, onRefreshAp
       <SpendRow cap={settings.costCap} />
       <Row name="每个任务最多几轮" off={settings.roundsUnlimited}>
         <Switch label="限制每个任务的轮数" on={!settings.roundsUnlimited} onChange={(on) => onSettings({ roundsUnlimited: !on })} />
-        <BoundedNumber unit="轮" label="Peck Loop 每个任务最多几轮" min={5} max={1000} off={settings.roundsUnlimited} value={settings.maxRounds ?? 40} onCommit={(v) => onSettings({ maxRounds: v })} />
+        <BoundedNumber unit="轮" label="Peck Loop 每个任务最多几轮" min={5} max={1000} off={settings.roundsUnlimited} value={settings.maxRounds ?? 100} onCommit={(v) => onSettings({ maxRounds: v })} />
       </Row>
       <Row name="ONE SHOT 最多几轮">
-        <BoundedNumber unit="轮" label="ONE SHOT 最多几轮" min={5} max={1000} value={settings.oneshotRounds ?? 12} onCommit={(v) => onSettings({ oneshotRounds: v })} />
+        <BoundedNumber unit="轮" label="ONE SHOT 最多几轮" min={5} max={1000} value={settings.oneshotRounds ?? 24} onCommit={(v) => onSettings({ oneshotRounds: v })} />
       </Row>
       <Row name="额度提醒" off={settings.quotaWarn == null}>
         <Switch label="额度提醒" on={settings.quotaWarn != null} onChange={(on) => onSettings({ quotaWarn: on ? 85 : null })} />
@@ -693,8 +693,10 @@ const QuotaSettings: React.FC<{ say: Props["say"] }> = ({ say }) => {
     try {
       const r = await ipc.pricesRefresh();
       setBook(r.book);
-      const { changed } = r.report;
-      say(changed.length ? `刷新好了：${changed.length} 个变了（${changed.slice(0, 3).join("、")}${changed.length > 3 ? " 等" : ""}）` : "刷新好了：美元价都没变");
+      const { changed, limits } = r.report;
+      const some = (xs: string[]) => `${xs.length} 个（${xs.slice(0, 3).join("、")}${xs.length > 3 ? " 等" : ""}）`;
+      const parts = [changed.length && `价格变了 ${some(changed)}`, limits.length && `输出上限变了 ${some(limits)}`].filter(Boolean);
+      say(parts.length ? `刷新好了：${parts.join("；")}` : "刷新好了：美元价都没变");
     } catch (e) { say(e); } finally { setBusy(false); }
   };
   const edit = (r: PriceView) => setDraft({ isNew: false, model: r.model, label: r.label, vendor: r.vendor, currency: r.currency, input: num(r.input), output: num(r.output), cacheRead: num(r.cacheRead), cacheWrite: num(r.cacheWrite), peak: num(r.peak), tiers: r.tiers });

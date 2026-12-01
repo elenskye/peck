@@ -1,6 +1,6 @@
 {
-  "date": "2026-11-25",
-  "source": "美元价：models.dev；人民币价：DeepSeek、阿里云官网",
+  "date": "2026-12-01",
+  "source": "美元价：models.dev（Gemini 4 Carbon、Argon 取 Google 官网 12-01 起的价）；人民币价：DeepSeek、阿里云官网",
   "vendors": [
     {
       "id": "anthropic",
@@ -371,18 +371,18 @@
       "label": "Gemini 4 Carbon",
       "vendor": "google",
       "currency": "USD",
-      "input": 2,
-      "output": 10,
-      "cacheRead": 0.1
+      "input": 4,
+      "output": 20,
+      "cacheRead": 0.2
     },
     {
       "model": "gemini-4-argon",
       "label": "Gemini 4 Argon",
       "vendor": "google",
       "currency": "USD",
-      "input": 2,
-      "output": 10,
-      "cacheRead": 0.1
+      "input": 4,
+      "output": 20,
+      "cacheRead": 0.2
     },
     {
       "model": "gemini-pro-orchestrator-g1-pro",

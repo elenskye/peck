@@ -1,33 +1,52 @@
 # 当前交接
 
-更新：2026-12-01。正式版 **v1.4.2**（12-01 装，没推）：engine-pdf 钉 `v1.0.2`（碎成一两个字一行的文字层，见 `docs/roadmap.md`「现在」），Peck 的代码没改；在 engine-pdf 的会话里做（站主 12-01 让引擎修好后直接改钉三家）。先用 `[patch]` 指本机的引擎提交了一笔，站主推了 tag 以后换回钉 `v1.0.2`、拿掉 `[patch]`。后端全量 391 个过（16 个要真跑的照例跳过），`pnpm check`、`pnpm build` 过；界面没改，没开 `?mock` 看；碎行的判断和工具结果由引擎的测试管（Peck 不开 `pdfium`，走「当扫描页」那条）。装完清了 `src-tauri/target/release`。下面「这一版」说的是 1.4.0。
+更新：2026-12-01。正式版 **v1.4.3**（待装）：API 模型每次请求的输出上限换成官方最大（含思考），轮数、子代理、读网页的上限一起放开（见 `docs/roadmap.md`「现在」）。钉 engine-pdf `v1.0.2`。
 
-> 规则更新（2026-12-01，在总仓库的会话里改的）：`CLAUDE.md`「开工前」「边界」加了「引擎的会话来改 Peck」和「统一钉最新版本」（总仓库 `docs/decisions/0017`）。代码没动，正式版仍是 v1.4.1；现在钉的 engine-pdf v1.0.1 是最新。
+## 这一版（1.4.3）
 
-## 这一版（1.4.0）
+- **输出上限**：主角色、子代理、ONE SHOT 每次请求带模型的最大输出（以前写死 32,000，不知道的 8,192）；窗口放不下「估的提示 + 输出」时才少给（留 2%，最少 4096）。压缩写摘要、收尾 Hook 那一问照旧。请求本来都是流式的。上下文不截断；各家要用满窗口都不用另开请求头或参数（Anthropic 的 1M 默认就开）。
+- **以后加的模型**：`scripts/models-snapshot.mjs` 先看 `OFFICIAL`（查过官方文档、带出处），没有就用 models.dev 报的，再没有照同一系列推断（`maxOutputFrom: inferred`）。设置 → QUOTA 的 REFRESH 顺带刷新不是 `official` 的上限（现在目录里全是 `official`，所以暂时不会动）。
+- **分档价**：价格表和账本本来就按单次请求的提示大小换档，这次逐家对过官方：Haiku 5.5 超过 10 万、OpenAI 四个超过 27.2 万（整个请求换档）、Qwen3.7 Plus 超过 25.6 万、DeepSeek 按高峰 / 空闲，都对；Gemini、Vertex 上的 Claude Opus / Sonnet 不分档。内置价格表里 Gemini 4 Carbon / Argon 换成 12-01 起的 $4 / $20 / 缓存 $0.20。
+- **放开的上限**：任务默认 100 轮（以前 40）、ONE SHOT 24（12）、子代理 48（24）、member 80（40）；一句话最多派 24 个子代理（12）；读网页一页放 32–128 KB（按窗口，100 万约 128 KB；以前固定 32），网页上的 PDF 读前 50 页（20）。迁移 `0013`（schema 13）把存着的还等于旧默认的轮数跟着升：你的正式设置里只有 ONE SHOT 会从 12 变 24，任务 400 轮、worker 72、member 36 是你改过的，不动（拿正式库的克隆试过）。
+- **月上限**：照你定的不加「最坏情况」检查，照旧到了上限才停。
+- 验过的：后端全量 397 个过（新加 6 个，16 个要真跑的照例跳过）；`pnpm check` 过；`?mock` 里设置 → GENERAL、AGENTS 的默认轮数，QUOTA 的 REFRESH 提示。
 
-- **读 PDF 换成 engine-pdf**（`harness/tools/pdf.rs` 只接线）：`read_pdf`、`ocr_pdf`、JXA、`gateway/mathpix.rs` 都删了，换成引擎的 8 个只读工具和 `pdf_mathpix_quote`、`pdf_mathpix`，工具名、说明（中文原文）、结果都是引擎的。读文件照 `read_file` 的边界，只读普通文件、不超过 1 GB、开头要有 `%PDF`；页图只给能看图的模型、张数按窗口、固定 JPEG 长边 1568；长页全文、表格这类附件落盘、结果里换成路径；进度推成这一步的输出。钉 engine-pdf `v1.0.0`（开 `fake`；dev 再开 `samples`）。
-- **Mathpix 照引擎的花钱规矩**：先本机报价、照所有 App 共用的账本定要不要问（一次超过 $0.5、算不出、或 24 小时合计超过 $5），要问的弹卡片（只有 ALLOW、DENY），DENY 一个请求都不发；ONE SHOT、子代理要问的直接拒。一次只跑一个（几个子代理同时调时，后一个照前一个记上的账判断）。结果里放全文（最多 100KB），Mathpix 那边没删成的写一句。正式版用共用账本，开发版、`PECK_DATA_DIR` 记在 Peck 的数据目录下，测试不看账本。
-- **按停传到引擎**：读 PDF、Mathpix 跑着时、或在这一步的 Hook 卡片上按停，引擎在下一页停、不再上传，那一步记「已停止」。别的只读工具（读网页、读文件）照旧等它们自己完。
-- **对照**（Phase 1、2，引擎命令行对旧 JXA）：399 页里 398 页逐字一样；不同的一页旧版给乱码、引擎标没有可用文字并附页图。旧版出图的扫描页新版照样出图，空白页不出；有文字层的页现在也附图（引擎 `decisions/0007`，按窗口封顶）。
-- **两份只读审查**（Rust、前端）找到的都修了：Hook 卡片上按停后 Mathpix 照样上传（加了测试，没修时这个测试会失败）、Mathpix 那边没删成没提示、读文件不查类型和大小（命名管道会卡死）、页图能要 PNG 和 4096 像素、几个子代理同时识别能越过 24 小时 $5、识别结果只有每页摘要、`?mock` 里 Mathpix 卡片 DENY 后的话、「（第…页）」的英文替换太宽。
-- **正式版验收**（Claude 接管电脑，DeepSeek V4.1 Flash，任务 198–200，`tester` 项目的 `pdf/`）：读 `mixed` 第 1–5 页和一篇 8 页的知网论文，回答按物理页引用（第 1 页内容提要、第 2 页研究假设），附了页图（`mixed` 4 张、空白页不附），模型对照页图指出本机识别丢了「的」；扫描页 `pdf_ocr` 出字、空白页标空白；110 页全选识别弹卡片「第 1–110 页 · $0.550」「一次超过 $0.5」、只有 DENY / ALLOW，点 DENY 后什么都没上传、账本没有新内容；第 8 页 $0.005 不弹卡片直接识别、结果标第 8 页、共用账本记成 Peck；坏文件、加密文件各一句看得懂的提示；采样 3 分钟，读 PDF 时 Peck 没起 `osascript`。断网那条站主 11-30 定不测。主角色验完换回了 Claude Opus 5.5（XHIGH）。
-- **Phase 6**（Pith、Pomelo 各自的会话，Claude 接管电脑代验）：Pith 1.2.1 扫描论文第 12 页的引用点回阅读器落在 12 / 15；Pomelo 1.2.1 引擎清单 v0.8.0 五条都过（① 验出点引用不画那一页，Pomelo 修了重验）。本会话核对了两边的报告和钉的 tag。
-- 验过的：后端全量 391 个过（16 个要真跑的照例跳过），`pnpm check`、`pnpm build` 过；升级测试过（schema 12 不变，任务、事件、对话行数一样）；`otool -L` 看到链着 PDFKit、Vision。
+### 每个模型的最大输出
+
+全是官方文档写的（没有推断的），2026-12-01 查。
+
+| 模型 | 最大输出（含思考） | 出处 |
+| --- | ---: | --- |
+| Claude Fable 5.2、Opus 5.5、Sonnet 5.5、Haiku 5.5 | 128,000 | platform.claude.com/docs/en/about-claude/models/overview |
+| GPT-6.1 Sol、GPT-6.1 Terra、GPT-6 Astra、GPT-6 Luna | 128,000 | developers.openai.com/api/docs/models/〈模型〉 |
+| DeepSeek V4 Pro、V4.1 Flash（`deepseek-flash`） | 393,216 | api-docs.deepseek.com/zh-cn/quick_start/pricing |
+| Qwen4 Max | 131,072；开思考 262,144 | help.aliyun.com/zh/model-studio/qwen4-max |
+| Qwen3.8 Max、Qwen3.8 Flash | 131,072 | help.aliyun.com/zh/model-studio/qwen3-8-max、qwen3-8-flash |
+| Qwen3.7 Plus | 131,072（清单以前写 64,000）；思维链另算，最多 262,144 | help.aliyun.com/zh/model-studio/qwen3-7-plus |
+| Gemini 4 Carbon、Gemini 4 Argon | 65,536（以前 32,768） | aistudio.google.com/docs/models/〈模型〉 |
+| Gemini 3.8 Flash、Gemini 3.5 Flash Lite | 65,536 | aistudio.google.com/docs/models/〈模型〉 |
+| Vertex 上的 Claude Opus / Sonnet / Haiku 5.5 | 128,000 | docs.cloud.google.com/gemini-enterprise-agent-platform/models/partner-models/claude/〈模型〉 |
+| Vertex 上的 Gemini 4 Carbon | 65,536 | docs.cloud.google.com/gemini-enterprise-agent-platform/models/guides/gemini-4-carbon |
+| Vertex 上的 Gemini 3.8 Flash | 65,536 | docs.cloud.google.com/gemini-enterprise-agent-platform/models/gemini/3-8-flash |
+
+- Gemini 4 的 65,536 是一次流式请求的上限；官方的 long decode（带 `continuationToken` 续写到约 100 万、每段重算输入，Vertex 只有 v1beta1）你定了这一版不做，记在 roadmap 候选。
+- 思考：Anthropic、OpenAI、DeepSeek、Gemini、Qwen4 Max、Qwen3.8 的上限都含思考；Qwen3.7 Plus 的 `max_output_tokens` 只管回复。
 
 ## 没验的
 
+- 新的输出上限没真跑：只有假模型的测试看请求里带的数（Opus 128,000、DeepSeek 393,216、Qwen4 Max 开 / 不开思考 262,144 / 131,072）。
 - 正式版窗口里没点：Git Plan 多仓库的两行 recap、AUTO 下提交不弹卡片、WebKit 渲染；真中文输入法下的 `/` 弹层和占位、从访达拖图、`+` 的系统选窗。
 - 真模型：PLOOP 在 AUTO 下自己 `git commit`、Git Plan 多仓库的问法、CLI 的多仓库提交；照不照五栏写交接摘要；动手和收尾的提醒只有假模型的测试。
 - 进程清理只在 Claude Code 上真跑过，Codex、Muse、Grok 没有。
 - Gemini 原生搜索、Vertex、百炼新加坡、通知横幅。
-- 读 PDF（v1.4.0）：只用 DeepSeek V4.1 Flash 真跑过；子代理碰到要问的 Mathpix、定时任务碰到 Mathpix 卡片、按停在真窗口里，都只有测试。
+- 读 PDF：只用 DeepSeek V4.1 Flash 真跑过；子代理碰到要问的 Mathpix、定时任务碰到 Mathpix 卡片、按停在真窗口里，都只有测试。
 
 ## 留给站主的
 
-- **push** 你做：Peck、Pith、Pomelo 这一轮的提交（engine-pdf 的 `v1.0.2` 已推）。
-- **钥匙串**：1.4.2 是新装的包，第一次打开 Peck 可能连着弹几个钥匙串框（每个 Key 一个），要你输密码。
-- `projects/tester/pdf/` 是这次验收用的五份 PDF（含一篇知网论文的副本），你想在正式版里自己过一眼可以用；不要了直接删。
+- **push** 你做：这一轮 Peck 的提交。
+- **钥匙串**：新装的包第一次打开可能连着弹几个钥匙串框（每个 Key 一个），要你输密码。
+- **REFRESH 先别点**：models.dev 上 Gemini 4 Carbon / Argon 还是旧价 $2 / $10，点了会盖掉内置的新价；要点的话点完在价格表里把这两行改回 $4 / $20。
+- `projects/tester/pdf/` 是 v1.4.0 验收用的五份 PDF（含一篇知网论文的副本），不要了直接删。
 - engine-web 的 `HANDOFF.md`「真跑」那段写着 Key 文件夹的路径（Peck 没用到 engine-web，这边只读）：要不要拿掉你定。
 - **Git Plan UPDATE**：装着 1.1.0 的项目在项目设置 → PLUGINS 点 UPDATE 才换成新的 Skill 和问法；不点也能用。
 - 任务 194 的记忆卡片（「Peck 给每条命令的 `$TMPDIR` 跑完就删」）还等你 SAVE / SKIP（没再查过）。
@@ -39,6 +58,10 @@
 
 | 问题 | 建议 |
 | --- | --- |
+| 输出上限放大后，一次请求写满最多花：Fable 5.2 约 $5.12、Opus 5.5 约 $2.56；月上限只在发下一次之前看，最后一次能超出这么多 | 记着 |
+| 百炼的 Responses 接口输入超过窗口约 80% 时自己截掉（官方说的，不报错）；Peck 到 80% 才压缩，同一轮里涨过去的那次可能被截 | 用一阵看要不要给百炼早点压 |
+| OpenAI 四个实际最多收 922K 输入（窗口减最大输出）；压缩完还在 92–95% 之间时会 400 | 真碰到再看 |
+| 计价页上 Qwen3.7 Plus 别名限时 8 折，价格表按原价记（多估一点） | 记着 |
 | CLI 跑在它自己的沙箱里：Codex 的沙箱里 WebKit 起不来，截图、渲染要出沙箱，每次弹卡片 | 让它一个脚本截完 |
 | Muse、Grok 读不到订阅余量，用完了只能等 429 | 记着 |
 | 句中 `/` 按标题包含筛：空格后打路径（` /src`）时标题里正好有这几个字会弹，这时 ↵ 是插提示词 | Esc 关掉再 ↵ |
@@ -50,26 +73,23 @@
 | 高危放宽后，项目里被 .gitignore 忽略的文件（`.env`、`node_modules`）用 `rm` 删了不问，任务前快照里也没有；`git clean -x` 照问 | 用一阵看要不要把删 `.env` 这类单独算高危 |
 | 读文件的规则只按字面路径：临时目录里一个指向家目录的链接也算临时目录（EDIT / AUTO 下 `cat ~/...` 本来就不问，不算放宽） | 记着 |
 | 命令的说明是模型写的，可能和命令对不上；CLI 里只有 Claude Code 带说明，别家卡片标题是命令第一行 | 卡片上点「看命令」看原文 |
-| TRUST 卡片、Hook 卡片、没批过的命令：定时任务碰到会一直等 | 先手动发一次、点掉 |
+| TRUST 卡片、Hook 卡片、没批过的命令、要问的 Mathpix：定时任务碰到会一直等 | 先手动发一次、点掉 |
 | auditor 只读但不限在项目里，一组能跑十几轮 | 用一阵看要不要限死项目、少给轮数 |
 | CLI 的花费是按价格表估的 API 价，不是订阅真花的钱；价格表里没有的模型记成未知（REFRESH 只刷新已有的，不加新模型） | 新模型出来补进 `defaults/prices.json` |
 | 旧表 `api_calls`、`api_tasks`、`usage_calls`、`messages` 还在库里（几十行），删任务时那几行清理代码得留着（外键） | 要清就加一条迁移把四张表删掉 |
 | 划文件只管文件工具和命令的沙箱：MCP 工具、主角色自己的命令管不到；`sed -i` 原地改划给它的单个文件会被沙箱拦 | 划文件夹，或用文件工具改 |
 | 原地打转只认一模一样的调用和结果 | 用一阵再看 |
-| Vertex 上的 Claude / Gemini 只有离线测试；Vertex 上的 Claude 没带 `block_binding` | 开了 GCP 项目再试 |
+| Vertex 上的 Claude / Gemini 只有离线测试；Vertex 上的 Claude 没带 `block_binding`；Google 的页面上模型名不带 `@default` | 开了 GCP 项目再试 |
 | 小窗打开的 0.2 秒动画里点下去会落到外面那层、把小窗关掉 | 记着 |
 | 任务结束时认不出的 CLI 子进程：自己 `setsid` 当组长、又是系统自带程序（读不到记号）、父进程先退了的；被丢下的但工作目录不在 CLI 工作目录里的 | 真碰到再看 |
 | 被丢下的进程按工作目录认：站主同时在别的终端里、同一个项目文件夹下用 `sh -c '… &'` 起的后台进程，任务结束时也会被停 | 记着 |
 | 仓库的 Git 规则只认标题带 Git、commit、提交的那几节；写在别的标题下的认不到，就照 Git Plan | 规则放进这样的标题下 |
 | AUTO 的提交沙箱放开了 `.git`（`config`、`hooks`、`info` 除外）：提交时仓库自己的 pre-commit 钩子也能写 `.git` | 记着 |
-| 读 PDF 的工具从 1 个变成 8 个，每次请求的工具定义多了约 4 千字符（1–2 千 token，说明是引擎的中文原文） | 用一阵看要不要只在项目里有 PDF 时才给 |
-| 加了密码的 PDF 读不了：Peck 不收 PDF 的密码 | 记着 |
+| 读 PDF 的工具有 8 个，每次请求的工具定义多约 4 千字符（1–2 千 token，说明是引擎的中文原文） | 用一阵看要不要只在项目里有 PDF 时才给 |
+| 加了密码的 PDF 读不了：Peck 不收 PDF 的密码，引擎却让模型「请用户提供打开密码」 | 让站主自己导出无密码副本 |
 | 进程里第一次本机识别（`pdf_ocr`、扫描页上的 `pdf_find`）要等识别模型加载 16–33 秒（系统的） | 记着 |
-| 读 PDF 的引擎在 Peck 进程里调 PDFKit：坏的或恶意的 PDF 让 PDFKit 崩掉时整个 App 跟着崩（以前 JXA 在子进程里） | 真碰到再看 |
-| 加了密码的 PDF：引擎让模型「请用户提供打开密码」，可 Peck 没有交密码的地方 | 读不了，让站主自己导出无密码副本 |
-| 项目 Hook 的 matcher 写成 `read_pdf`、`ocr_pdf` 的不再匹配（映射成 `Read` 的还能用）；`tool_input` 里是 `file` 不是 `path` | 改 matcher |
-| Mathpix 的公式现在是 `\( \)`、`\[ \]`（Mathpix 默认），以前是 `$`、`$$` | 模型都认得 |
-| 定时任务碰到要问的 Mathpix 会停在卡片上等人点 | 先手动发一次 |
+| 读 PDF 的引擎在 Peck 进程里调 PDFKit：坏的或恶意的 PDF 让 PDFKit 崩掉时整个 App 跟着崩 | 真碰到再看 |
+| 项目 Hook 的 matcher 写成旧的 `read_pdf`、`ocr_pdf` 不再匹配（映射成 `Read` 的还能用）；`tool_input` 里是 `file` 不是 `path` | 改 matcher |
 | 「还一处没改」按整个任务算（文件工具、派出去的 worker 和 member、和任务开头的快照比）：前几回合改过的，这一回合不再提醒；只改了其他文件夹的看不出动过，会多提醒一次 | 记着 |
 
 ## 视觉基线要补的
@@ -84,12 +104,10 @@
 
 ## 留意
 
-- **visual-atelier 的权限**（2026-11-27 定）：这边的会话对 Atelier 有全部权限（本体也能直接改、照那边的规矩提交和打 tag），用到前先读它的 `CLAUDE.md`，只有改别的项目的方案、给 Atelier 加新功能先问，见 `CLAUDE.md`「边界」。
-- **改用到的引擎**（2026-11-27 定）：Peck 用到的引擎（含间接用到的）可以直接改、照那边的规矩提交和打 tag，见 `CLAUDE.md`「边界」和总仓库 `personal-engine-studio/docs/decisions/0009`。
-- Gemini 4 Carbon / Argon 12 月 1 日起涨价（Google 官网），到时在设置 → QUOTA 点 REFRESH。
+- Gemini 3.8 Flash 2027-01-01 起涨价（$1.50 / $7.50 / 缓存 $0.15，Google 官网），到时改价格表。
 - 测试项目 `projects/tester`、`moon-lab`、`gateway-smoke`、`git-plan-smoke`（git 仓库，收尾提交用）在 Peck 仓库外。
 - 联网搜索的协议各家常变：出 400 先查 `gateway/search.rs` 和各家转换器，`live_web_search` 能单独真跑一家。
 
 ## 下一步
 
-v1.4.2 做完、装了正式版。Peck、Pith、Pomelo 都钉 engine-pdf `v1.0.2`。下一个版本没定，候选见 roadmap「之后要做的」。
+v1.4.3 装正式版。下一个版本没定，候选见 roadmap「之后要做的」。

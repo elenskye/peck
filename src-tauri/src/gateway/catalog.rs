@@ -47,6 +47,9 @@ pub struct ProviderSpec {
     #[serde(default)]
     pub dialect: Option<String>,
     pub auth: Auth,
+    /// models.dev 里这一家的 id（REFRESH 按它找最大输出）。
+    #[serde(default)]
+    pub models_dev: Option<String>,
     /// Vertex 的地址按项目和区域拼（`config.rs`），这里为空。
     #[serde(default)]
     pub base_url: Option<String>,
@@ -75,8 +78,14 @@ pub struct ModelSpec {
     pub label: String,
     #[serde(default)]
     pub context_window: Option<u64>,
+    /// 一次请求最多输出多少（含思考），见 [`ModelSpec::output_limit`]。
     #[serde(default)]
     pub max_output: Option<u64>,
+    /// 开着思考时另有上限的（百炼 qwen4-max）。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_output_thinking: Option<u64>,
+    #[serde(default)]
+    pub max_output_from: MaxOutputFrom,
     pub thinking: Thinking,
     #[serde(default)]
     pub efforts: Vec<String>,
@@ -88,6 +97,19 @@ pub struct ModelSpec {
     /// 百炼这类按地域不同价。
     #[serde(default)]
     pub region_prices: HashMap<String, Price>,
+}
+
+/// 最大输出从哪来（`scripts/models-snapshot.mjs`）。
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum MaxOutputFrom {
+    /// 查过官方文档（出处在脚本的 `OFFICIAL`）；REFRESH 不改。
+    Official,
+    /// models.dev 报的。
+    ModelsDev,
+    /// 照同一系列推断的。
+    #[default]
+    Inferred,
 }
 
 /// 每百万 tokens 的美元价格。
@@ -166,6 +188,13 @@ impl Price {
 }
 
 impl ModelSpec {
+    /// 一次请求最多输出多少（含思考）。官方查过的用目录里的；别的先看 REFRESH 从 models.dev 拿到的（`prices::refreshed_limit`）。
+    pub fn output_limit(&self, thinking: bool) -> Option<u64> {
+        let refreshed = (self.max_output_from != MaxOutputFrom::Official).then(|| super::prices::refreshed_limit(&self.id)).flatten();
+        let base = refreshed.or(self.max_output);
+        if thinking { self.max_output_thinking.or(base) } else { base }
+    }
+
     /// 用量 × 价格表。先查 API 价格表（`prices.rs`，站主能改、人民币按汇率折）；百炼新加坡用目录里的地域价；
     /// 都查不到用目录里的价格。没价格或用量里一个数都没有：`unknown`。
     pub fn cost(&self, usage: &TokenUsage, region: Option<&str>) -> Cost {
@@ -416,6 +445,9 @@ mod tests {
             let p = c.provider(&m.provider).unwrap_or_else(|| panic!("{} 没有供应商", m.id));
             assert_eq!(m.id, format!("{}/{}", p.id, m.api_model));
             assert!(m.price.is_some(), "{} 没价格", m.id);
+            assert!(m.max_output.is_some_and(|n| n >= 32_768), "{} 没有最大输出", m.id);
+            assert_eq!(m.max_output_from, MaxOutputFrom::Official, "{} 的最大输出没查官方文档", m.id);
+            assert!(p.models_dev.is_some(), "{} 没写 models.dev 的 id", p.id);
         }
         for id in ["anthropic", "openai", "deepseek", "aliyun", "google", "vertex-anthropic", "vertex-google"] {
             assert!(c.provider(id).is_some(), "少了供应商 {id}");
@@ -455,6 +487,16 @@ mod tests {
             ..Default::default()
         };
         assert!((price.cost(&big) - 0.6).abs() < 1e-9);
+    }
+
+    #[test]
+    fn output_limit_follows_the_thinking_mode() {
+        let qwen = catalog().model("aliyun/qwen4-max").unwrap();
+        assert_eq!((qwen.output_limit(false), qwen.output_limit(true)), (Some(131_072), Some(262_144)));
+        let opus = catalog().model("anthropic/claude-opus-5-5").unwrap();
+        assert_eq!((opus.output_limit(false), opus.output_limit(true)), (Some(128_000), Some(128_000)));
+        assert_eq!(catalog().model("deepseek/deepseek-flash").unwrap().output_limit(true), Some(393_216));
+        assert_eq!(catalog().model("google/gemini-4-carbon").unwrap().output_limit(true), Some(65_536));
     }
 
     #[test]

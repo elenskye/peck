@@ -2,7 +2,7 @@ use crate::store::{now_ms, StoreResult};
 use rusqlite::Connection;
 use std::path::Path;
 
-pub const VERSION: i64 = 12;
+pub const VERSION: i64 = 13;
 const BASELINE: &str = include_str!("../migrations/0001_history.sql");
 const API: &str = include_str!("../migrations/0002_api.sql");
 const WORKER: &str = include_str!("../migrations/0003_worker.sql");
@@ -15,9 +15,10 @@ const CONTEXT: &str = include_str!("../migrations/0009_context.sql");
 const SCHEDULES: &str = include_str!("../migrations/0010_schedules.sql");
 const ARCHIVE: &str = include_str!("../migrations/0011_archive.sql");
 const PROMPTS: &str = include_str!("../migrations/0012_prompts.sql");
+const ROUNDS: &str = include_str!("../migrations/0013_rounds.sql");
 
 /// 每一版的迁移，按版本号排好。
-const STEPS: [(i64, &str); 12] = [
+const STEPS: [(i64, &str); 13] = [
     (1, BASELINE),
     (2, API),
     (3, WORKER),
@@ -30,6 +31,7 @@ const STEPS: [(i64, &str); 12] = [
     (10, SCHEDULES),
     (11, ARCHIVE),
     (12, PROMPTS),
+    (13, ROUNDS),
 ];
 
 pub fn migrate(conn: &mut Connection, path: &Path) -> StoreResult<()> {
@@ -168,15 +170,15 @@ mod tests {
         let path = root.join("peck.db");
         let mut conn = Connection::open(&path).unwrap();
         migrate(&mut conn, &path).unwrap();
-        assert_eq!(conn.pragma_query_value(None, "user_version", |r| r.get::<_, i64>(0)).unwrap(), 12);
+        assert_eq!(conn.pragma_query_value(None, "user_version", |r| r.get::<_, i64>(0)).unwrap(), VERSION);
         assert!(table_exists(&conn, "prompts"));
         assert!(backups(&root).is_empty(), "空库不备份");
         let _ = std::fs::remove_dir_all(root);
     }
 
-    /// v1.2.0：从 schema 11 升上来，先备份一份 `before-v12`（还是 11、没有提示词表），旧数据都在。
+    /// v1.2.0：从 schema 11 升上来，先备份一份（还是 11、没有提示词表），旧数据都在。
     #[test]
-    fn schema_11_upgrades_to_12_after_a_backup() {
+    fn schema_11_upgrades_after_a_backup() {
         let root = std::env::temp_dir().join(format!("peck-migration-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(&root).unwrap();
         let path = root.join("peck.db");
@@ -192,7 +194,7 @@ mod tests {
         conn.execute("INSERT INTO memories(id, workspace_id, text, created_at) VALUES ('m1','w1','旧记忆',3)", []).unwrap();
         migrate(&mut conn, &path).unwrap();
 
-        assert_eq!(conn.pragma_query_value(None, "user_version", |r| r.get::<_, i64>(0)).unwrap(), 12);
+        assert_eq!(conn.pragma_query_value(None, "user_version", |r| r.get::<_, i64>(0)).unwrap(), VERSION);
         assert!(table_exists(&conn, "prompts"));
         assert_eq!(conn.query_row("SELECT COUNT(*) FROM prompts", [], |r| r.get::<_, i64>(0)).unwrap(), 0);
         assert_eq!(conn.query_row("SELECT title FROM sessions WHERE id='s1'", [], |r| r.get::<_, String>(0)).unwrap(), "旧任务");
@@ -200,16 +202,42 @@ mod tests {
 
         let found = backups(&root);
         assert_eq!(found.len(), 1);
-        assert!(found[0].file_name().unwrap().to_string_lossy().ends_with("-before-v12.db"), "{:?}", found[0]);
+        assert!(found[0].file_name().unwrap().to_string_lossy().ends_with(&format!("-before-v{VERSION}.db")), "{:?}", found[0]);
         let backup = Connection::open(&found[0]).unwrap();
         assert_eq!(backup.pragma_query_value(None, "user_version", |r| r.get::<_, i64>(0)).unwrap(), 11);
         assert!(!table_exists(&backup, "prompts"));
         assert_eq!(backup.query_row("SELECT text FROM memories", [], |r| r.get::<_, String>(0)).unwrap(), "旧记忆");
         drop(backup);
 
-        // 已经是 12 了：再开不再备份、不重跑。
+        // 已经是最新的了：再开不再备份、不重跑。
         migrate(&mut conn, &path).unwrap();
         assert_eq!(backups(&root).len(), 1);
+        drop(conn);
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    /// v1.4.3：存着的轮数还等于旧默认的跟着放开，站主改过的不动。
+    #[test]
+    fn old_default_rounds_are_raised() {
+        let root = std::env::temp_dir().join(format!("peck-migration-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&root).unwrap();
+        let path = root.join("peck.db");
+        let mut conn = Connection::open(&path).unwrap();
+        for (version, sql) in STEPS.iter().take_while(|(v, _)| *v <= 12) {
+            conn.execute_batch(sql).unwrap();
+            conn.pragma_update(None, "user_version", version).unwrap();
+        }
+        let ui = r#"{"maxRounds":400,"oneshotRounds":12,"subagents":{"worker":{"rounds":72},"member":{"rounds":40},"explorer":{"model":"x"},"auditor":{"rounds":24}}}"#;
+        conn.execute("INSERT INTO app_settings(key, value) VALUES ('ui', ?1)", [ui]).unwrap();
+        migrate(&mut conn, &path).unwrap();
+        let raw: String = conn.query_row("SELECT value FROM app_settings WHERE key='ui'", [], |r| r.get(0)).unwrap();
+        let v: serde_json::Value = serde_json::from_str(&raw).unwrap();
+        assert_eq!(v["maxRounds"], 400, "改过的不动");
+        assert_eq!(v["oneshotRounds"], 24);
+        assert_eq!(v["subagents"]["worker"]["rounds"], 72);
+        assert_eq!(v["subagents"]["member"]["rounds"], 80);
+        assert_eq!(v["subagents"]["auditor"]["rounds"], 48);
+        assert_eq!(v["subagents"]["explorer"], serde_json::json!({"model": "x"}), "没存轮数的不加");
         drop(conn);
         let _ = std::fs::remove_dir_all(root);
     }

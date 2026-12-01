@@ -25,10 +25,12 @@ use std::sync::{Arc, LazyLock, Mutex};
 use std::time::{Duration, Instant};
 use zeroize::Zeroizing;
 
-/// `web_fetch` 拿到的 PDF 读前几页。
-pub const MAX_PAGES: usize = 20;
-/// 一次最多附几张页图（`pdf_read` 一次最多 20 页）。
-const MAX_IMAGES: usize = 20;
+/// `web_fetch` 拿到的 PDF 读前几页（v1.4.3 从 20 放开）。
+pub const WEB_PAGES: u32 = 50;
+/// `pdf_read` 一次最多读几页（引擎的上限）。
+const READ_PAGES: u32 = 20;
+/// 一次最多附几张页图（一次最多读 20 页）。
+const MAX_IMAGES: usize = READ_PAGES as usize;
 /// 不知道窗口多大时一次最多附几张页图。
 const DEFAULT_IMAGES: usize = 6;
 /// 窗口每这么多 token 给一张页图（一张约 1600 token，合起来约占窗口的 3%）。
@@ -415,17 +417,21 @@ pub fn page_list(pages: &[u32]) -> String {
     parts.join("、")
 }
 
-/// `web_fetch` 拿到的 PDF（存在这个任务的落盘目录里）：读前几页的字（不画图），和 `pdf_read` 给的一样。
+/// `web_fetch` 拿到的 PDF（存在这个任务的落盘目录里）：读前 50 页的字（不画图），和 `pdf_read` 给的一样（一次 20 页，分几次读）。
 pub fn read_text(ctx: &ToolContext, file: &Path) -> Result<String, String> {
     let total = Document::open(file).map_err(|e| e.to_string())?.page_count();
     if total == 0 {
         return Err("这份 PDF 一页都没有。".into());
     }
-    let pages: Vec<u32> = (1..=total.min(MAX_PAGES as u32)).collect();
-    let input = json!({ "file": file.to_string_lossy(), "pages": pages, "images": false });
-    let (text, _) = call(ctx, super::PDF_READ, &input, 0, &Cancel::new(), &|_| {}, None)?;
-    let shown = if pages.len() == 1 { "第 1 页".to_string() } else { format!("第 1–{} 页", pages.len()) };
-    Ok(format!("共 {total} 页，下面是{shown}。\n\n{text}"))
+    let last = total.min(WEB_PAGES);
+    let mut texts = Vec::new();
+    for start in (1..=last).step_by(READ_PAGES as usize) {
+        let pages: Vec<u32> = (start..=last.min(start + READ_PAGES - 1)).collect();
+        let input = json!({ "file": file.to_string_lossy(), "pages": pages, "images": false });
+        texts.push(call(ctx, super::PDF_READ, &input, 0, &Cancel::new(), &|_| {}, None)?.0);
+    }
+    let shown = if last == 1 { "第 1 页".to_string() } else { format!("第 1–{last} 页") };
+    Ok(format!("共 {total} 页，下面是{shown}。\n\n{}", texts.join("\n\n")))
 }
 
 #[cfg(test)]
